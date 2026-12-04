@@ -49,6 +49,25 @@ def test_cmd_init_non_tty_stays_linear_even_on_first_run(monkeypatch, tmp_path):
     assert not (tmp_path / "onboarding.json").exists()  # linear path never marks
 
 
+def test_a_command_before_init_says_so_instead_of_a_traceback(monkeypatch, tmp_path):
+    """With no config and nothing serving, any command that loads config
+    died on httpx.ConnectError out of the runtime probe. A machine that has
+    not been set up is not a dead proxy, and the way forward is
+    `kultivait init`."""
+    import pytest
+
+    monkeypatch.setattr(cli, "CONFIG_PATH", tmp_path / "config.toml")
+
+    def nothing_listening(url, timeout=None):
+        raise httpx.ConnectError("nothing listening")
+
+    monkeypatch.setattr(httpx, "get", nothing_listening)
+    with pytest.raises(SystemExit) as stopped:
+        cli.get_config()
+    assert "kultivait init" in stopped.value.code
+    assert not (tmp_path / "config.toml").exists()  # it points the way; it does not invent a config
+
+
 def test_the_setup_screen_survives_the_production_survey_wiring(monkeypatch):
     """The screen hands its survey the runtime name. The survey it is wired
     to (cli.py: RealDriver(survey=_survey_ollama)) must take it, or the

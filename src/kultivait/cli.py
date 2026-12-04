@@ -87,7 +87,16 @@ def get_config() -> Config:
     if CONFIG_PATH.exists():
         config = load_config(CONFIG_PATH)
     else:
-        models, sizes = _survey_ollama()
+        # no config yet: detect from whatever is serving. Nothing serving is
+        # a machine that has not been set up, not a dead proxy
+        try:
+            models, sizes = _survey_ollama()
+        except httpx.HTTPError:
+            sys.exit(
+                f"kultivait has no config at {CONFIG_PATH}, and nothing is serving at "
+                f"{OLLAMA_URL} to detect a runtime from.\n"
+                "Run 'kultivait init' first — it works with or without a runtime."
+            )
         config = detect(models, _available_clis(), sizes=sizes)
     # env overrides win, always
     distill = os.environ.get("KULTIVAIT_DISTILL_MODEL")
