@@ -67,6 +67,22 @@ def test_an_exclusion_is_capped_by_its_days_downloads():
     assert ub["exclusions_applied"] == [(date(2026, 12, 3), 3, 1, "over-recorded")]
 
 
+def test_two_exclusion_rows_on_one_day_take_only_what_the_day_holds():
+    # the table is kept by hand, so two rows can name one day: the second
+    # must not subtract the whole day again and drive U below zero
+    series = _series(("2026-12-03", 2))
+    ours = (("2026-12-03", 2, "dev box"), ("2026-12-03", 2, "cold install"))
+    ub = ax.upper_bound(series, exclusions=ours)
+    assert ub["excluded"] == 2 and ub["upper_bound"] == 0
+    # rows are applied in table order, so "cold install" sorts first and
+    # takes the day; "dev box" finds it spent
+    assert [(what, taken) for _, _, taken, what in ub["exclusions_applied"]] == [
+        ("cold install", 2), ("dev box", 0)
+    ]
+    assert "2026-12-03  2  cold install" in ax.format_report(ub, confirmed=0, series=series)
+    assert "2026-12-03  0 of 2  dev box" in ax.format_report(ub, confirmed=0, series=series)
+
+
 def test_upper_bound_is_a_ceiling_not_a_count():
     # nothing excluded: U is every download, whoever made it
     ub = ax.upper_bound(_series(("2026-12-01", 3)), exclusions=())

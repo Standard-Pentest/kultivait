@@ -52,17 +52,19 @@ def upper_bound(
 ) -> dict:
     """U: every download in the window a distinct stranger, less the
     installs known to be the project's own. An exclusion waits until the
-    log covers its day (the log runs behind) and is capped by that day's
-    downloads, so a row never subtracts more than it removes."""
+    log covers its day (the log runs behind) and takes only what that day
+    still holds, so the table never subtracts more than a day's downloads
+    — two rows can name one day."""
     rows = in_window(series, start, end)
-    by_day = dict(rows)
+    left = dict(rows)  # what each day still holds, taken down row by row
     through = series[-1][0] if series else None
     applied, excluded = [], 0
     for day, recorded, what in sorted(exclusions):
         day = date.fromisoformat(day)
         if not start <= day <= end or (through is not None and day > through):
             continue
-        taken = min(recorded, by_day.get(day, 0))
+        taken = min(recorded, left.get(day, 0))
+        left[day] = left.get(day, 0) - taken
         applied.append((day, recorded, taken, what))
         excluded += taken
     return {
