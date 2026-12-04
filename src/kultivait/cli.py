@@ -55,7 +55,9 @@ PRESENCE_PATH = KULTIVAIT_HOME / "presence.json"
 TOLL_ANSWERS_DIR = KULTIVAIT_HOME / "toll_answers"
 
 
-def _survey_ollama() -> "tuple[list[str], dict[str, int]]":
+def _survey_ollama(runtime: "str | None" = None) -> "tuple[list[str], dict[str, int]]":
+    """The models ollama serves, with their sizes. The setup screen passes
+    the runtime it just found; the linear init path passes nothing."""
     r = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=10)
     r.raise_for_status()
     models = r.json().get("models", [])
