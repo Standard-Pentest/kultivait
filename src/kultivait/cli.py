@@ -541,15 +541,14 @@ def cmd_choose(
             break
 
 
-def cmd_serve(args: argparse.Namespace) -> None:
-    import uvicorn
-
+def build_serve_app():
+    """The app `kultivait serve` runs — and the one `kultivait dashboard`
+    starts when nothing is serving. One builder, so the two cannot drift."""
     from kultivait.distill.shadow import DistillSeat
     from kultivait.server import _default_preprocess_generate_for, create_app
     from kultivait.tollbooth import TollboothQueue
 
     config = get_config()
-    print("cultivating centroids from seed prompts...", file=sys.stderr)
     escalations = EscalationStore(ESCALATIONS_DIR)
     ledger = Ledger(LEDGER_PATH)
     tollbooth = TollboothQueue(
@@ -561,9 +560,6 @@ def cmd_serve(args: argparse.Namespace) -> None:
         escalations=escalations,
         ledger=ledger,
     )
-    if _stdin_is_tty():
-        tollbooth.register_presence("tty")
-        _start_tty_watcher(tollbooth)
 
     try:
         preprocess_generate = _default_preprocess_generate_for(
@@ -589,6 +585,17 @@ def cmd_serve(args: argparse.Namespace) -> None:
         distill_seat=DistillSeat.from_config(config),
         length_rule_max_tokens=config.length_rule_max_tokens,
     )
+    return app, tollbooth, config
+
+
+def cmd_serve(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    print("cultivating centroids from seed prompts...", file=sys.stderr)
+    app, tollbooth, config = build_serve_app()
+    if _stdin_is_tty():
+        tollbooth.register_presence("tty")
+        _start_tty_watcher(tollbooth)
     port = args.port or config.port
     print(f"kultivait listening on http://localhost:{port}", file=sys.stderr)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

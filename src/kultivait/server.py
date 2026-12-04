@@ -151,6 +151,14 @@ def _default_preprocess_generate_for(
     return generate
 
 
+def create_app_factory() -> FastAPI:
+    """What `kultivait dashboard` starts when nothing is serving: the same
+    app `kultivait serve` builds, from the same config."""
+    from kultivait.cli import build_serve_app
+
+    return build_serve_app()[0]
+
+
 def create_app(
     router: Router,
     embed: Callable[[str], np.ndarray],
