@@ -268,6 +268,27 @@ def test_the_preprocessors_own_call_gives_up_at_the_configured_deadline(monkeypa
     assert seen["timeout"].read == 12.5
 
 
+def test_a_prompt_local_cannot_hold_is_refused_not_clipped(tmp_path):
+    """ollama clips a prompt past the context window — keeping the tail and
+    dropping its head, the system prompt included. A local-only setup
+    answered anyway, from a prompt that had lost its instructions. It now
+    refuses, says what would fix it, and still serves what fits."""
+    local = FakeBackend("llama3.1:8b", local=True)
+    local.num_ctx = 1000
+    client = _bare_client(tmp_path, {"llama3.1:8b": local})
+    resp = client.post("/v1/chat/completions",
+                       json={"model": "auto", "stream": True, "messages": [{"role": "user", "content": "x" * 4800}]})
+    assert resp.status_code == 400
+    assert resp.headers["content-type"].startswith("application/json")
+    message = resp.json()["error"]["message"]
+    assert "llama3.1:8b" in message and "1000" in message and "num_ctx" in message
+    assert local.calls == []  # nothing was sent to be clipped
+
+    short = client.post("/v1/chat/completions",
+                        json={"model": "auto", "stream": True, "messages": [{"role": "user", "content": "hello"}]})
+    assert "answered by llama3.1:8b" in _sse_content(short)
+
+
 TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
 A_TOOL_CALL = {
     "id": "call_9",

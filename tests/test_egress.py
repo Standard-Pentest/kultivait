@@ -112,8 +112,10 @@ def test_ask_records_pending_and_degrades(tmp_path):
 class _FakeLocal:
     supports_tools = True
     local = True
+    calls: list = []  # every dispatch, across instances
 
     def complete(self, messages, tools=None, effort_flags=None, model_override=None, **kw):
+        _FakeLocal.calls.append(messages)
         return Completion(text="local ok", tokens_in=5, tokens_out=3, cost_usd=0.0, local=True)
 
     def stream(self, messages, tools=None, effort_flags=None, model_override=None, **kw):
@@ -137,20 +139,24 @@ class _FakeFrontier:
         yield self.complete(messages, tools, effort_flags, model_override)
 
 
-def _app(tmp_path, policy=None, monkeypatch=None, repo_hash="repo-hash-1"):
+def _app(tmp_path, policy=None, monkeypatch=None, repo_hash="repo-hash-1", local_num_ctx=None):
     if monkeypatch is not None and policy is not None:
         p = tmp_path / "policy.json"
         p.write_text(json.dumps(policy))
         monkeypatch.setattr(egress, "POLICY_PATH", p)
     monkeypatch.setattr(cli, "CONFIG_PATH", tmp_path / "config.toml")
     frontier = _FakeFrontier()
+    locals_ = [_FakeLocal(), _FakeLocal()]
+    for backend in locals_:
+        if local_num_ctx is not None:
+            backend.num_ctx = local_num_ctx
     app = create_app(
         router=Router(
             centroids={"qwen3:14b": np.array([0.0, 1.0]), "frontier:architect": np.array([1.0, 0.0])},
             capability_order=ORDER,
         ),
         embed=lambda text: np.array([1.0, 0.0]),  # classifies frontier
-        backends={"qwen3.5:4b": _FakeLocal(), "qwen3:14b": _FakeLocal(),
+        backends={"qwen3.5:4b": locals_[0], "qwen3:14b": locals_[1],
                   "frontier:architect": frontier},
         ledger=Ledger(tmp_path / "l.jsonl"),
         gate=Gate(generate=lambda p: "d", compost_dir=tmp_path / "compost"),
@@ -221,6 +227,67 @@ def test_ask_posture_degrades_and_records_pending(tmp_path, monkeypatch):
     assert row["cloud_egress_decision"] == "ask_local"
     assert row["fallback_reason"] == "egress_ask"
     assert egress.load_pending(pending)  # the ask is recorded for the CLI
+
+
+TOO_BIG_FOR_A_1000_WINDOW = "x" * 4800  # ~1,200 tokens by the length rule's estimate
+
+
+def test_a_withheld_prompt_too_big_for_local_is_refused_not_clipped(tmp_path, monkeypatch):
+    """Under the ask posture a frontier-bound request degrades to the best
+    local tier — a degrade ADR 0024 sanctions only while local can hold the
+    prompt. Past the context window ollama clips it, keeping the tail and
+    dropping the system prompt, and the caller got a 200 with an answer
+    written without its instructions. It now gets a refusal that names both
+    limits and the way forward, and nothing is dispatched."""
+    pending = tmp_path / "pending.json"
+    monkeypatch.setattr(egress, "PENDING_PATH", pending)
+    app, frontier = _app(tmp_path, policy={"global": "ask", "repos": {}},
+                         monkeypatch=monkeypatch, local_num_ctx=1000)
+    client = TestClient(app)
+    too_big = [{"role": "user", "content": TOO_BIG_FOR_A_1000_WINDOW}]
+    local_dispatches = len(_FakeLocal.calls)
+
+    for stream in (False, True):  # a stream that never starts is a plain error, not a dead SSE relay
+        resp = client.post("/v1/chat/completions",
+                           json={"model": "auto", "stream": stream, "messages": too_big})
+        assert resp.status_code == 400
+        assert resp.headers["content-type"].startswith("application/json")
+        message = resp.json()["error"]["message"]
+        assert "qwen3:14b" in message and "1000" in message
+        assert "kultivait egress allow --answer" in message
+    resp = client.post("/v1/messages", json={"model": "auto", "max_tokens": 16, "messages": too_big})
+    assert resp.status_code == 400
+    assert resp.json()["type"] == "error"
+
+    assert frontier.dispatched == 0
+    assert len(_FakeLocal.calls) == local_dispatches  # nothing went to a model that would clip it
+    assert egress.load_pending(pending)  # the ask is still there for the CLI to answer
+    assert list((tmp_path / "esc").glob("esc-*.json"))  # archived: a hand the human can take to a frontier model
+
+
+def test_a_withheld_prompt_local_can_hold_still_degrades(tmp_path, monkeypatch):
+    """The length rule's threshold is a latency policy, not a capacity. A
+    prompt over it but inside the local window is slow to prefill and served;
+    refusing it would turn the ask posture into an outage."""
+    monkeypatch.setattr(egress, "PENDING_PATH", tmp_path / "pending.json")
+    app, frontier = _app(tmp_path, policy={"global": "ask", "repos": {}},
+                         monkeypatch=monkeypatch, local_num_ctx=32768)
+    client = TestClient(app)
+    resp = client.post("/v1/chat/completions",
+                       json={"model": "auto", "messages": [{"role": "user", "content": "x" * 40000}]})  # ~10,000 tokens
+    assert resp.status_code == 200
+    assert resp.json()["model"] == "qwen3:14b"
+    assert frontier.dispatched == 0
+
+
+def test_a_refusal_under_the_block_posture_names_the_lever(tmp_path, monkeypatch):
+    monkeypatch.setattr(egress, "PENDING_PATH", tmp_path / "pending.json")
+    app, _ = _app(tmp_path, policy={"global": "block", "repos": {}},
+                  monkeypatch=monkeypatch, local_num_ctx=1000)
+    resp = TestClient(app).post("/v1/chat/completions",
+                                json={"model": "auto", "messages": [{"role": "user", "content": TOO_BIG_FOR_A_1000_WINDOW}]})
+    assert resp.status_code == 400
+    assert "kultivait egress allow" in resp.json()["error"]["message"]
 
 
 # ----------------------------------------------------------------------

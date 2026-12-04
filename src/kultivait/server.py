@@ -67,6 +67,25 @@ def _client_max_tokens(value) -> "int | None":
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
+class RequestRefused(Exception):
+    """A request the current setup cannot serve as it stands. The message
+    says why, and the way forward."""
+
+
+def _why_no_frontier(withheld_from: "tuple[str, str] | None", repo_hash: str) -> str:
+    """The sentence of a refusal that says why the cloud was not an option."""
+    if withheld_from is None:
+        return "No frontier tier is configured to take it: shorten the request, or give the local model a larger window (num_ctx)."
+    frontier, decision = withheld_from
+    if decision == "ask_local":
+        return f"Sending it to {frontier} needs your approval first: run 'kultivait egress allow --answer', then retry."
+    if decision == "blocked_policy":
+        return (f"Cloud egress is blocked for this repository, so {frontier} is out of reach: "
+                f"'kultivait egress allow --repo {repo_hash}' lifts that.")
+    return (f"It carries what looks like a secret, so {frontier} is out of reach: "
+            "remove the secret, or shorten the request.")
+
+
 def _normalize(messages: list[dict]) -> list[dict]:
     """Flatten content blocks/parts to plain strings: backends (ollama, CLIs)
     understand neither Anthropic blocks nor OpenAI content parts.
@@ -334,7 +353,8 @@ def create_app(
         fingerprint: str,
     ) -> dict:
         has_tools = bool(tools)
-        over_cap = _estimate_payload_tokens(messages, tools) > length_rule_max_tokens
+        payload_tokens = _estimate_payload_tokens(messages, tools)
+        over_cap = payload_tokens > length_rule_max_tokens
         is_contested = decision.escalated or decision.margin < router._margin
         target_fits_dict = None
         route_choice = None
@@ -545,6 +565,7 @@ def create_app(
         # posture); repo posture (block|ask|allow) gates every prospective
         # frontier dispatch; ask degrades locally and records a pending ask
         cloud_egress_decision = "local_only"
+        withheld_from = None  # (frontier, decision) when one was in reach and stayed out
         if backends.get(tier) and not backends[tier].local:
             _scan_text = " ".join(
                 _text_of(m.get("content")) for m in messages
@@ -556,12 +577,31 @@ def create_app(
                 repo_hash=_repo_hash,
             )
             if cloud_egress_decision != "allowed":
+                withheld_from = (tier, cloud_egress_decision)
                 tier = _served
                 fallback_reason = {
                     "blocked_secret": "secret_no_egress",
                     "blocked_policy": "egress_blocked",
                     "ask_local": "egress_ask",
                 }[cloud_egress_decision]
+
+        # ADR 0024 lets a prompt serve local when no frontier can take it,
+        # and ADR 0025 degrades a withheld one locally — both only while
+        # local can hold it. Past its context window ollama clips the prompt,
+        # keeping the tail and dropping the system prompt: that request is
+        # refused with its reason, not answered without its instructions
+        serving = backends.get(tier)
+        local_ctx = getattr(serving, "num_ctx", None) if serving and serving.local else None
+        if local_ctx and payload_tokens > local_ctx:
+            needed = withheld_from[0] if withheld_from else "frontier:any"
+            escalation_id = escalations.save(messages, requested_tier=needed)
+            raise RequestRefused(
+                f"[kultivait] This request is about {payload_tokens} tokens and the local model "
+                f"{tier} holds {local_ctx}. Sending it there would clip its beginning — the "
+                f"system prompt included — so it was not sent. "
+                f"{_why_no_frontier(withheld_from, _repo_hash)} "
+                f"The conversation is archived as {escalation_id} — 'kultivait escalations' lists it."
+            )
 
         # length-forced dispatches archive nothing: nothing cloud-worthy was
         # served local — it went frontier (the #215 pin)
@@ -769,7 +809,14 @@ def create_app(
         decision = _classify_or_degrade(messages)
         fingerprint = _conversation_fingerprint(messages)
 
-        route = _resolve_route(messages, tools, decision, fingerprint)
+        try:
+            route = _resolve_route(messages, tools, decision, fingerprint)
+        except RequestRefused as refused:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": str(refused), "type": "invalid_request_error",
+                                   "code": "context_length_exceeded"}},
+            )
         route["max_tokens"] = _client_max_tokens(body.get("max_completion_tokens") or body.get("max_tokens"))
         tier = route["tier"]
         fallback_reason = route["fallback_reason"]
@@ -870,7 +917,14 @@ def create_app(
         decision = _classify_or_degrade(messages)
         fingerprint = _conversation_fingerprint(messages)
 
-        route = _resolve_route(messages, tools, decision, fingerprint)
+        try:
+            route = _resolve_route(messages, tools, decision, fingerprint)
+        except RequestRefused as refused:
+            return JSONResponse(
+                status_code=400,
+                content={"type": "error",
+                         "error": {"type": "invalid_request_error", "message": str(refused)}},
+            )
         route["max_tokens"] = _client_max_tokens(body.get("max_tokens"))
         tier = route["tier"]
         meta = route["meta"]
