@@ -315,3 +315,43 @@ def test_provider_defaults_table():
     assert openrouter.token_field == "max_tokens"
 
 
+
+
+# --- ADR 0025: the per-install salt outlives a re-run of init -----------------
+
+
+def test_reinit_keeps_the_install_salt_and_the_hashes_it_salts(tmp_path):
+    from kultivait import privacy
+
+    path = tmp_path / "config.toml"
+    save_config(Config(), path)
+    salt = privacy.ensure_install_salt(path)
+    before = privacy.repo_hash_for(tmp_path, salt)
+    save_config(load_config(path), path)  # what a second `kultivait init` does
+    assert privacy.ensure_install_salt(path) == salt  # no new salt generated
+    assert privacy.repo_hash_for(tmp_path, privacy.ensure_install_salt(path)) == before
+    # a top-level key: above the first table, or TOML files it under that table
+    lines = path.read_text().splitlines()
+    assert lines.index(f'install_salt = "{salt}"') < next(
+        i for i, line in enumerate(lines) if line.startswith("[")
+    )
+
+
+def test_reinit_lifts_a_salt_an_older_build_stranded_in_a_table(tmp_path):
+    # <=0.5.0 appended the salt after [distill], the file's last table
+    from kultivait import privacy
+
+    path = tmp_path / "config.toml"
+    save_config(Config(), path)
+    with path.open("a") as f:
+        f.write('install_salt = "abc"\n')
+    save_config(load_config(path), path)
+    assert 'install_salt = "abc"' in path.read_text().split("[[tiers]]")[0]
+    assert privacy.ensure_install_salt(path) == "abc"
+
+
+def test_a_first_init_writes_no_salt(tmp_path):
+    # the salt is created lazily on first need: a fresh init must not invent one
+    path = tmp_path / "config.toml"
+    save_config(Config(), path)
+    assert "install_salt" not in path.read_text()

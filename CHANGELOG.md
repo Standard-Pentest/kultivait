@@ -15,6 +15,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the verdict rule was fixed before the rest of the window could be
   read. `experiments/axis7_downloads.py` is the maintainer-run instrument.
 
+### Fixed
+
+- ADR 0025's per-install salt now survives a re-run of `kultivait init`.
+  `save_config` dropped it, and the lazy write filed it under `[distill]`,
+  so every `repo_hash` rotated and the exit protocol's purge by repo hash
+  could miss half a partner's history. A salt stranded by an older build is
+  still read, and is lifted to the top level on the next `init`.
+
 ## [0.5.0] - 2026-12-04
 
 The llama.cpp chapter closes: ollama is the only local runtime (ADR 0027),

@@ -40,6 +40,24 @@ def test_install_salt_generated_once_and_persistent(tmp_path):
     assert 'runtime = "ollama"' in body  # other lines untouched
 
 
+def test_install_salt_goes_above_the_tables(tmp_path):
+    # a key appended after a table header belongs to that table in TOML
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('runtime = "ollama"\n\n[distill]\nmodel = "m"\n')
+    salt = privacy.ensure_install_salt(cfg)
+    lines = cfg.read_text().splitlines()
+    salt_at = lines.index(f'install_salt = "{salt}"')
+    assert lines.index('runtime = "ollama"') < salt_at < lines.index("[distill]")
+    assert lines[-1] == 'model = "m"'  # the table's own lines are untouched
+
+
+def test_a_stranded_salt_is_reused_not_rotated(tmp_path):
+    # the <=0.5.0 layout: appended after [distill]. Reading must still find it.
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[distill]\ninstall_salt = "abc"\n')
+    assert privacy.ensure_install_salt(cfg) == "abc"
+
+
 def test_repo_hash_is_salted_and_leaks_no_path(tmp_path):
     a = privacy.repo_hash_for(tmp_path, salt="s1")
     b = privacy.repo_hash_for(tmp_path, salt="s2")

@@ -36,38 +36,45 @@ SECRET_PATTERNS: tuple[re.Pattern, ...] = tuple(
 )
 
 
+def read_install_salt(config_path: Path) -> "str | None":
+    """The per-install salt as stored in the config, wherever its line sits
+    (builds through 0.5.0 appended it under `[distill]`), or None."""
+    config_path = Path(config_path)
+    if not config_path.is_file():
+        return None
+    for line in config_path.read_text().splitlines():
+        if line.startswith("install_salt") and "=" in line:
+            value = line.split("=", 1)[1].strip().strip('"')
+            if value:
+                return value
+    return None
+
+
 def ensure_install_salt(config_path: Path) -> str:
     """The persistent per-install salt, stored as `install_salt` in the
     config. Generated (and written back) on first need — rewriting the
-    machine-generated config is the init path's own behavior."""
-    config_path = Path(config_path)
-    if config_path.is_file():
-        for line in config_path.read_text().splitlines():
-            if line.startswith("install_salt"):
-                value = line.split("=", 1)[1].strip().strip('"')
-                if value:
-                    return value
+    machine-generated config is the init path's own behavior. It outlives
+    a re-run of `kultivait init`: `save_config` carries it across."""
+    salt = read_install_salt(config_path)
+    if salt:
+        return salt
     salt = secrets.token_hex(16)
     _upsert_config_line(config_path, f'install_salt = "{salt}"')
     return salt
 
 
 def _upsert_config_line(config_path: Path, line: str) -> None:
-    """Append or replace a flat `key = value` line in the config, leaving
-    every other line byte-identical."""
+    """Insert or replace a flat top-level `key = value` line in the config,
+    leaving every other line byte-identical. It goes above the first table
+    header: a key appended after one belongs to that table in TOML."""
     config_path.parent.mkdir(parents=True, exist_ok=True)
     key = line.split("=", 1)[0].strip()
     lines = config_path.read_text().splitlines() if config_path.is_file() else []
-    out, replaced = [], False
-    for existing in lines:
-        if existing.split("=", 1)[0].strip() == key:
-            if not replaced:
-                out.append(line)
-                replaced = True
-        else:
-            out.append(existing)
-    if not replaced:
-        out.append(line)
+    out = [existing for existing in lines if existing.split("=", 1)[0].strip() != key]
+    at = next((i for i, existing in enumerate(out) if existing.lstrip().startswith("[")), len(out))
+    while at > 0 and not out[at - 1].strip():  # the blank line before a table stays above the key
+        at -= 1
+    out.insert(at, line)
     config_path.write_text("\n".join(out) + "\n")
 
 

@@ -13,6 +13,8 @@ import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kultivait import privacy
+
 ROLES = ["simple", "reasoning", "docs", "architect"]  # capability order
 
 # The local runtime and its default server address (ADR 0027: ollama is the
@@ -238,6 +240,11 @@ def detect(
 
 
 def save_config(config: Config, path: Path) -> None:
+    # ADR 0025's per-install salt is generated lazily by privacy and is not
+    # a Config field: carry the file's existing salt across the rewrite, as
+    # a top-level key. Dropping it rotated every repo hash on a re-run of
+    # init, and older builds filed it under [distill].
+    salt = privacy.read_install_salt(path)
     lines = [
         "# kultivait configuration — regenerate anytime with: kultivait init",
         f"runtime = {_toml_str(config.runtime)}",
@@ -251,6 +258,8 @@ def save_config(config: Config, path: Path) -> None:
         f"toll_enabled = {'true' if config.toll_enabled else 'false'}",
         f"length_rule_max_tokens = {config.length_rule_max_tokens}",
     ]
+    if salt:
+        lines.append(f'install_salt = "{salt}"')
     for t in config.tiers:
         lines += ["", "[[tiers]]", f'name = "{t.name}"', f'role = "{t.role}"', f'kind = "{t.kind}"']
         if t.model:
