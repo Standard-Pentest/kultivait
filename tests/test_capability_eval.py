@@ -123,6 +123,23 @@ def test_load_corpus():
     assert t0.rubric.get("band") == "simple"
 
 
+def test_the_eval_data_ships_inside_the_package():
+    """`kultivait eval` is a command the package installs, and its help text
+    calls the routing dataset bundled. Both corpora lived in the
+    repository's evals/ directory, which the wheel does not carry: from a
+    PyPI install every eval died on FileNotFoundError. A wheel carries what
+    sits under the package, so that is where the defaults must sit."""
+    import kultivait
+    from kultivait.capability_eval import CORPUS_DEFAULT_PATH
+    from kultivait.routing_eval import DATASET_DEFAULT_PATH
+
+    package = Path(kultivait.__file__).parent
+    assert CORPUS_DEFAULT_PATH.is_relative_to(package)
+    assert DATASET_DEFAULT_PATH.is_relative_to(package)
+    assert CORPUS_DEFAULT_PATH.is_file() and DATASET_DEFAULT_PATH.is_file()
+    assert load_corpus()  # found where it ships, with no working directory to fall back on
+
+
 def test_get_family():
     assert get_family("anthropic") == "anthropic"
     assert get_family("claude-3-7-sonnet") == "anthropic"

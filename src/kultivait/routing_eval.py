@@ -40,6 +40,9 @@ BARS = {
 
 SCORECARD_PATH = Path.home() / ".kultivait" / "routing_eval_last.json"
 
+# ships inside the package: a wheel carries what sits under it
+DATASET_DEFAULT_PATH = Path(__file__).parent / "eval_data" / "routing_v1.jsonl"
+
 LENGTH_RULE_DEFAULT_CAP = 8192  # tokens; mirrors the config default (ADR 0024)
 
 

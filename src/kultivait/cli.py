@@ -1617,9 +1617,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     if getattr(args, "routing", False):
         from kultivait import routing_eval
 
-        dataset_path = Path(args.dataset) if getattr(args, "dataset", None) else (
-            Path(__file__).resolve().parent.parent.parent / "evals" / "routing_v1.jsonl"
-        )
+        dataset_path = Path(args.dataset) if getattr(args, "dataset", None) else routing_eval.DATASET_DEFAULT_PATH
         dataset = routing_eval.load_dataset(dataset_path)
         config = get_config()
         router = build_router(config)

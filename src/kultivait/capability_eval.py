@@ -18,7 +18,8 @@ from typing import Any
 from kultivait.backends import Backend, Completion
 from kultivait.ledger import Ledger
 
-CORPUS_DEFAULT_PATH = Path(__file__).parent.parent.parent / "evals" / "capability_corpus" / "tasks.json"
+# shipped inside the package: a wheel carries what sits under it
+CORPUS_DEFAULT_PATH = Path(__file__).parent / "eval_data" / "tasks.json"
 
 
 @dataclass
@@ -125,12 +126,7 @@ def load_corpus(corpus_path: Path | None = None) -> list[TaskCase]:
     """Load evaluation corpus of tool-loop tasks from JSON file."""
     path = Path(corpus_path) if corpus_path else CORPUS_DEFAULT_PATH
     if not path.exists():
-        # Fallback relative search
-        alt_path = Path("evals/capability_corpus/tasks.json")
-        if alt_path.exists():
-            path = alt_path
-        else:
-            raise FileNotFoundError(f"Capability corpus not found at {path}")
+        raise FileNotFoundError(f"Capability corpus not found at {path}")
 
     data = json.loads(path.read_text(encoding="utf-8"))
     tasks = []
