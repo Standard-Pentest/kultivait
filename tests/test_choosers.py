@@ -282,6 +282,101 @@ def test_hold_ticket_woken_by_cross_process_answer_file(tmp_path):
     assert override2 == "deep"
 
 
+def _queue_row(ticket_id: str) -> str:
+    """One line as the server writes it into the queue file."""
+    return json.dumps(
+        {
+            "ticket_id": ticket_id,
+            "fingerprint": f"fp-{ticket_id}",
+            "created_at": time.time(),
+            "timeout_s": 60.0,
+            "default_auto_choice": "auto:local",
+            "original_prompt": "Fix race condition",
+            "task_type": "debugging",
+            "options": [
+                {
+                    "target": "claude",
+                    "display_name": "Claude",
+                    "fit": 0.85,
+                    "effort": "balanced",
+                    "cli_flags": ["--effort", "medium"],
+                    "estimated_cost_usd": 0.02,
+                },
+                {
+                    "target": "local",
+                    "display_name": "Local",
+                    "fit": 0.0,
+                    "effort": "balanced",
+                    "cli_flags": [],
+                    "estimated_cost_usd": 0.0,
+                },
+            ],
+        }
+    )
+
+
+def _half(text: str) -> str:
+    """The first half of a line, as a reader catches it mid-write."""
+    return text[: len(text) // 2]
+
+
+def test_choose_skips_a_line_it_cannot_read(tmp_path):
+    """The server rewrites the queue file as tolls come and go, so choose
+    can catch a line half-written. A torn line is a moment, not a crash: a
+    whole ticket behind it is still offered, and nothing prompts when
+    nothing whole is left."""
+    q_file = tmp_path / "pending_tolls.jsonl"
+    ans_dir = tmp_path / "toll_answers"
+
+    def must_not_prompt(prompt):
+        raise AssertionError(f"prompted for a queue with no whole ticket: {prompt}")
+
+    whole = _queue_row("toll-whole")
+    q_file.write_text(_half(whole) + "\n")
+    cmd_choose(
+        queue_path=q_file,
+        answers_dir=ans_dir,
+        presence_path=tmp_path / "presence.json",
+        input_fn=must_not_prompt,
+    )
+    assert not ans_dir.exists()
+
+    q_file.write_text(_half(whole) + "\n" + whole + "\n")
+    cmd_choose(
+        queue_path=q_file,
+        answers_dir=ans_dir,
+        presence_path=tmp_path / "presence.json",
+        input_fn=lambda _: "1",
+    )
+    ans = json.loads((ans_dir / "toll-whole.json").read_text())
+    assert ans["choice"] == "human:frontier:claude"
+
+
+def test_choose_survives_the_queue_rewritten_underfoot(tmp_path):
+    """The server removes an answered toll by rewriting the queue file. When
+    that rewrite lands between choose's answer and its second look, the
+    second look must not die on what it sees there."""
+    q_file = tmp_path / "pending_tolls.jsonl"
+    ans_dir = tmp_path / "toll_answers"
+    whole = _queue_row("toll-gone")
+    q_file.write_text(whole + "\n")
+
+    def answer_then_tear(prompt: str) -> str:
+        if "route right" in prompt:
+            q_file.write_text(_half(whole))  # the rewrite, caught midway
+            return ""
+        return "1"
+
+    cmd_choose(
+        queue_path=q_file,
+        answers_dir=ans_dir,
+        presence_path=tmp_path / "presence.json",
+        input_fn=answer_then_tear,
+    )
+    ans = json.loads((ans_dir / "toll-gone.json").read_text())
+    assert ans["choice"] == "human:frontier:claude"
+
+
 def test_serve_tty_watcher_in_process_answering(tmp_path):
     q_file = tmp_path / "pending_tolls.jsonl"
     queue = TollboothQueue(

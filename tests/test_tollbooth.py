@@ -1,5 +1,7 @@
 import asyncio
 import json
+import sys
+import threading
 import time
 from pathlib import Path
 import pytest
@@ -493,4 +495,106 @@ def test_resolve_auto_policy_fail_fast_when_nothing_capable():
     ]
     with pytest.raises(RuntimeError, match="no capable backend"):
         resolve_auto_policy(options, local_serving_capable=False)
+
+
+# --- the queue under concurrent holds ---------------------------------------
+#
+# Both request handlers are sync, so each contested request holds its toll
+# from its own threadpool thread, and every hold rewrites the one queue file.
+
+
+def _short_ticket(ticket_id: str) -> TollTicket:
+    return TollTicket(
+        ticket_id=ticket_id,
+        fingerprint=f"fp-{ticket_id}",
+        created_at=time.time(),
+        timeout_s=0.05,
+        options=[],
+        default_auto_choice="auto:local",
+    )
+
+
+def test_holds_at_once_keep_the_queue_consistent(tmp_path):
+    """Each hold rewrites the queue file by iterating _pending while other
+    threads insert and remove their own tickets. A rewrite that tripped over
+    that ("dictionary changed size during iteration") took its request down
+    with it — and left the ticket in _pending, for the tty watcher to offer
+    as a toll nobody is waiting on, forever.
+
+    The default switch interval hides this: a thread is only forced off the
+    GIL after 5 ms, far longer than the rewrite takes, and tens of thousands
+    of holds at that interval never tripped it. So this test forces a switch
+    at every bytecode — it proves the window is closed, not that the window
+    is wide."""
+    q_file = tmp_path / "pending_tolls.jsonl"
+    queue = TollboothQueue(enabled=True, queue_path=q_file)
+    queue.register_presence("tty")
+    errors: list[str] = []
+
+    def hold(i: int) -> None:
+        try:
+            assert queue.hold_ticket(_short_ticket(f"toll-{i}"))[1] == "expired"
+        except BaseException as e:  # reported below, with its thread's name
+            errors.append(f"toll-{i}: {type(e).__name__}: {e}")
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)  # hand threads back and forth at every bytecode
+    try:
+        threads = [threading.Thread(target=hold, args=(i,)) for i in range(16)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+    finally:
+        sys.setswitchinterval(interval)
+
+    assert errors == []
+    assert queue._pending == {} and queue._sync_events == {}
+    assert queue._results == {} and queue._effort_overrides == {}
+    assert q_file.read_text() == ""
+
+
+def test_a_queue_write_that_fails_strands_no_ticket(tmp_path):
+    """The queue file is how `kultivait choose` sees tolls. A disk that
+    refuses it must not strand the ticket in _pending, and must not stop the
+    queue from working once the disk recovers."""
+    q_file = tmp_path / "pending_tolls.jsonl"
+    queue = TollboothQueue(enabled=True, queue_path=q_file)
+    queue.register_presence("tty")
+    real_write = queue._write_queue_file
+
+    def refuse() -> None:
+        raise OSError("No space left on device")
+
+    queue._write_queue_file = refuse
+    with pytest.raises(OSError):
+        queue.hold_ticket(_short_ticket("toll-stranded"))
+    assert queue._pending == {} and queue._sync_events == {}
+
+    queue._write_queue_file = real_write
+    assert queue.hold_ticket(_short_ticket("toll-after"))[1] == "expired"
+    assert q_file.read_text() == ""
+
+
+def test_a_queue_rewrite_that_dies_midway_leaves_the_last_complete_file(tmp_path, monkeypatch):
+    """`kultivait choose` reads the queue file while the server rewrites it.
+    A rewrite cut short — disk full, a kill — must leave the previous whole
+    file in place, never the first half of the new one."""
+    q_file = tmp_path / "pending_tolls.jsonl"
+    queue = TollboothQueue(enabled=True, queue_path=q_file)
+    queue._pending["toll-a"] = _short_ticket("toll-a")
+    queue._write_queue_file()
+    whole = q_file.read_text()
+    assert "toll-a" in whole
+
+    real_write_text = Path.write_text
+
+    def write_half(self, text, *args, **kwargs):
+        real_write_text(self, text[: len(text) // 2], *args, **kwargs)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", write_half)
+    with pytest.raises(OSError):
+        queue._write_queue_file()
+    assert q_file.read_text() == whole
 
