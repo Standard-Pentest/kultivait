@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-04
+
+A patch release: the per-install salt behind ADR 0025's exit protocol
+survives a re-run of `kultivait init`, and Track 6's install count gets a
+pinned window and a way to read it.
 
 ### Added
 
@@ -22,6 +26,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so every `repo_hash` rotated and the exit protocol's purge by repo hash
   could miss half a partner's history. A salt stranded by an older build is
   still read, and is lifted to the top level on the next `init`.
+- The salt is read by the config parser itself. A key that merely begins
+  with `install_salt` is no longer mistaken for it, and a hand-edited one —
+  quoted, or followed by a comment — is read as written. A new salt is
+  written at the top of the file, where it is always a top-level key, and
+  never inside a multi-line value.
 
 ## [0.5.0] - 2026-12-04
 
@@ -205,7 +214,8 @@ First public release.
   canonical links, reproduced claims, secrets sweep) recorded at
   `docs/launch-checklists/launch-checklist-2026-09-03.md`.
 
-[Unreleased]: https://github.com/Standard-Pentest/kultivait/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Standard-Pentest/kultivait/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/Standard-Pentest/kultivait/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Standard-Pentest/kultivait/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Standard-Pentest/kultivait/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Standard-Pentest/kultivait/compare/v0.3.0...v0.4.0

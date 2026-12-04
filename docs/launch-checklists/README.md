@@ -7,6 +7,7 @@ candidate tree.
 
 | Release | Date | Record | Wayfinder ticket | Verdict | Suite at artifact time |
 |---|---|---|---|---|---|
+| v0.5.1 | 2026-12-04 | none — see below | — | not walked | 805 passed, 4 skipped |
 | v0.5.0 | 2026-12-04 | none — see below | — | not walked | 763 passed, 4 skipped |
 | v0.4.1 | 2026-09-17 | [launch-checklist-2026-09-17.md](launch-checklist-2026-09-17.md) | [#234](https://github.com/Standard-Pentest/kultivait/issues/234) | all 7 axes pass | 869 passed, 4 skipped |
 | v0.4.0 | 2026-09-13 | [launch-checklist-2026-09-13.md](launch-checklist-2026-09-13.md) | [#218](https://github.com/Standard-Pentest/kultivait/issues/218) | all 6 axes pass (axis 3 after one fix) | 815 passed, 2 skipped |
@@ -31,6 +32,14 @@ candidate tree.
 7. **Cold install from PyPI index** — `uv tool install kultivait==<version>`
    from the live index, then the quickstart. Added with the PyPI debut and
    first walked for v0.4.1.
+
+## v0.5.1
+
+v0.5.1 is a patch release — the per-install salt survives a re-run of
+`kultivait init` — and it added no install surface, no dependency and no
+public claim. It shipped the lean way, like v0.5.0: no axis was formally
+walked. The evidence that exists for it is the CI run on the tagged commit
+and the publish run, both linked from its release object.
 
 ## v0.5.0
 
