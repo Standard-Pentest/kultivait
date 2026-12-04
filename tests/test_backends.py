@@ -28,6 +28,14 @@ def test_num_ctx_defaults_to_a_generous_window():
     assert payload["options"]["num_ctx"] >= 32768
 
 
+def test_a_clients_token_limit_becomes_num_predict():
+    backend = OllamaBackend("qwen3:14b")
+    limited = backend._payload([{"role": "user", "content": "hi"}], None, stream=False, max_tokens=120)
+    assert limited["options"]["num_predict"] == 120
+    # no limit from the client: ollama's own default stands (generate until the model stops)
+    assert "num_predict" not in backend._payload([{"role": "user", "content": "hi"}], None, stream=False)["options"]
+
+
 def test_openai_tool_history_converts_to_ollama_format():
     messages = [
         {"role": "user", "content": "read a.py"},

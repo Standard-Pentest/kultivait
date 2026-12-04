@@ -60,6 +60,7 @@ class Backend(Protocol):
         tools: "list[dict] | None" = None,
         effort_flags: "list[str] | None" = None,
         model_override: "str | None" = None,
+        max_tokens: "int | None" = None,
     ) -> Completion: ...
 
     def stream(
@@ -68,6 +69,7 @@ class Backend(Protocol):
         tools: "list[dict] | None" = None,
         effort_flags: "list[str] | None" = None,
         model_override: "str | None" = None,
+        max_tokens: "int | None" = None,
     ) -> Iterator["str | Completion"]: ...
 
 
@@ -124,7 +126,13 @@ class OllamaBackend:
         self.base_url = base_url
         self.num_ctx = num_ctx
 
-    def _payload(self, messages: list[dict], tools: "list[dict] | None", stream: bool) -> dict:
+    def _payload(
+        self,
+        messages: list[dict],
+        tools: "list[dict] | None",
+        stream: bool,
+        max_tokens: "int | None" = None,
+    ) -> dict:
         # ollama defaults to a small context and silently truncates longer
         # prompts; agent clients send envelopes well past the default, so
         # classification would run on a prompt the model never fully sees.
@@ -134,6 +142,9 @@ class OllamaBackend:
             "stream": stream,
             "options": {"num_ctx": self.num_ctx},
         }
+        if max_tokens:
+            # the client's own limit; left out, ollama generates until the model stops
+            payload["options"]["num_predict"] = max_tokens
         if tools:
             # /v1/messages forwards Anthropic flat tools; ollama wants OpenAI
             # nested-function tools (#214, claude-socket E8). OpenAI-format
@@ -149,13 +160,14 @@ class OllamaBackend:
         tools: "list[dict] | None" = None,
         effort_flags: "list[str] | None" = None,
         model_override: "str | None" = None,
+        max_tokens: "int | None" = None,
         **kwargs,
     ) -> Completion:
         import httpx
 
         r = httpx.post(
             f"{self.base_url}/api/chat",
-            json=self._payload(messages, tools, stream=False),
+            json=self._payload(messages, tools, stream=False, max_tokens=max_tokens),
             timeout=300,
         )
         r.raise_for_status()
@@ -178,6 +190,7 @@ class OllamaBackend:
         tools: "list[dict] | None" = None,
         effort_flags: "list[str] | None" = None,
         model_override: "str | None" = None,
+        max_tokens: "int | None" = None,
         **kwargs,
     ) -> Iterator["str | Completion"]:
         import httpx
@@ -187,7 +200,7 @@ class OllamaBackend:
         with httpx.stream(
             "POST",
             f"{self.base_url}/api/chat",
-            json=self._payload(messages, tools, stream=True),
+            json=self._payload(messages, tools, stream=True, max_tokens=max_tokens),
             timeout=300,
         ) as r:
             r.raise_for_status()

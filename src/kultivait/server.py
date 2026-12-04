@@ -61,6 +61,12 @@ def _estimate_payload_tokens(messages: list[dict], tools: "list[dict] | None") -
     return n // 4
 
 
+def _client_max_tokens(value) -> "int | None":
+    """A token limit a backend can act on. Both endpoints take one — the
+    Claude-style endpoint requires it — and only a positive integer is one."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
 def _normalize(messages: list[dict]) -> list[dict]:
     """Flatten content blocks/parts to plain strings: backends (ollama, CLIs)
     understand neither Anthropic blocks nor OpenAI content parts.
@@ -649,6 +655,7 @@ def create_app(
                 tools=tools,
                 effort_flags=route_info["effort_flags"],
                 model_override=route_info["model_override"],
+                max_tokens=route_info.get("max_tokens"),
                 fingerprint=route_info.get("fingerprint"),
             )
 
@@ -667,6 +674,7 @@ def create_app(
                     tools=tools,
                     effort_flags=route_info["effort_flags"],
                     model_override=route_info["model_override"],
+                    max_tokens=route_info.get("max_tokens"),
                     fingerprint=route_info.get("fingerprint"),
                 )
                 if candidate != tier:
@@ -706,6 +714,7 @@ def create_app(
                 tools=tools,
                 effort_flags=route_info["effort_flags"],
                 model_override=route_info["model_override"],
+                max_tokens=route_info.get("max_tokens"),
             )
             # prime: stream() is a generator, so its connection + status
             # check only execute at the first next()
@@ -726,6 +735,7 @@ def create_app(
                     tools=tools,
                     effort_flags=route_info["effort_flags"],
                     model_override=route_info["model_override"],
+                    max_tokens=route_info.get("max_tokens"),
                 )
                 # prime inside the try: stream() is a generator, so its
                 # connection + status check — the provider errors fallback
@@ -747,6 +757,7 @@ def create_app(
         fingerprint = _conversation_fingerprint(messages)
 
         route = _resolve_route(messages, tools, decision, fingerprint)
+        route["max_tokens"] = _client_max_tokens(body.get("max_completion_tokens") or body.get("max_tokens"))
         tier = route["tier"]
         fallback_reason = route["fallback_reason"]
         meta = route["meta"]
@@ -847,6 +858,7 @@ def create_app(
         fingerprint = _conversation_fingerprint(messages)
 
         route = _resolve_route(messages, tools, decision, fingerprint)
+        route["max_tokens"] = _client_max_tokens(body.get("max_tokens"))
         tier = route["tier"]
         meta = route["meta"]
         msg_id = f"kult-{uuid.uuid4().hex[:12]}"

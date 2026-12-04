@@ -29,6 +29,7 @@ class FakeBackend:
         self.tools_seen = []
         self.effort_flags_seen = []
         self.model_overrides_seen = []
+        self.max_tokens_seen = []
 
     def _completion(self):
         return Completion(
@@ -46,12 +47,14 @@ class FakeBackend:
         tools=None,
         effort_flags=None,
         model_override=None,
+        max_tokens=None,
         **kwargs,
     ):
         self.calls.append(messages)
         self.tools_seen.append(tools)
         self.effort_flags_seen.append(effort_flags)
         self.model_overrides_seen.append(model_override)
+        self.max_tokens_seen.append(max_tokens)
         return self._completion()
 
     def stream(
@@ -60,12 +63,14 @@ class FakeBackend:
         tools=None,
         effort_flags=None,
         model_override=None,
+        max_tokens=None,
         **kwargs,
     ):
         self.calls.append(messages)
         self.tools_seen.append(tools)
         self.effort_flags_seen.append(effort_flags)
         self.model_overrides_seen.append(model_override)
+        self.max_tokens_seen.append(max_tokens)
         if not self.tool_calls:
             yield "answered by "
             yield self.name
@@ -223,6 +228,25 @@ def test_anthropic_tool_history_survives_normalization(tmp_path):
     assert sent[1]["tool_calls"][0]["function"] == {"name": "read", "arguments": '{"path": "a.py"}'}
     assert sent[2] == {"role": "tool", "tool_call_id": "toolu_01", "content": "print('hi')"}
     assert sent[3] == {"role": "user", "content": "now rename the var"}
+
+
+def test_a_clients_token_limit_reaches_the_backend(tmp_path):
+    """Both endpoints take a token limit — the Claude-style one requires it —
+    and the relay dropped it, so every backend answered to its own default.
+    OpenAI's newer name wins when a client sends both."""
+    client, backends = make_client(tmp_path, embed=lambda text: np.array([0.9, 0.1]))
+    ask = [{"role": "user", "content": "hello"}]
+    client.post("/v1/chat/completions", json={"model": "auto", "max_tokens": 123, "messages": ask})
+    client.post("/v1/chat/completions", json={"model": "auto", "max_completion_tokens": 456, "messages": ask})
+    client.post("/v1/chat/completions",
+                json={"model": "auto", "max_tokens": 1, "max_completion_tokens": 789, "messages": ask})
+    client.post("/v1/chat/completions",
+                json={"model": "auto", "max_tokens": 321, "stream": True, "messages": ask})
+    client.post("/v1/messages", json={"model": "auto", "max_tokens": 654, "messages": ask})
+    # nothing a backend can act on is no limit at all, not an error
+    for junk in ("lots", 0, -5, None):
+        client.post("/v1/messages", json={"model": "auto", "max_tokens": junk, "messages": ask})
+    assert backends["llama3.1:8b"].max_tokens_seen == [123, 456, 789, 321, 654, None, None, None, None]
 
 
 TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
