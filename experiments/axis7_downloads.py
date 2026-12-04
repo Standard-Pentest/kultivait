@@ -52,17 +52,19 @@ def upper_bound(
 ) -> dict:
     """U: every download in the window a distinct stranger, less the
     installs known to be the project's own. An exclusion waits until the
-    log covers its day (the log runs behind) and is capped by that day's
-    downloads, so a row never subtracts more than it removes."""
+    log covers its day (the log runs behind) and takes only what that day
+    still holds, so the table never subtracts more than a day's downloads
+    — two rows can name one day."""
     rows = in_window(series, start, end)
-    by_day = dict(rows)
+    left = dict(rows)  # what each day still holds, taken down row by row
     through = series[-1][0] if series else None
     applied, excluded = [], 0
     for day, recorded, what in sorted(exclusions):
         day = date.fromisoformat(day)
         if not start <= day <= end or (through is not None and day > through):
             continue
-        taken = min(recorded, by_day.get(day, 0))
+        taken = min(recorded, left.get(day, 0))
+        left[day] = left.get(day, 0) - taken
         applied.append((day, recorded, taken, what))
         excluded += taken
     return {
@@ -96,8 +98,10 @@ def format_report(ub: dict, confirmed: int, series) -> str:
         f"Axis 7 — cold installs, {WINDOW_START} .. {WINDOW_END} (ADR 0028)",
         f"  log through     {through} (the PyPI download log runs about a day behind)",
         f"  raw downloads   {ub['raw_downloads']} on {ub['active_days']} days",
-        f"  ours excluded   {ub['excluded']}",
     ]
+    # the window's days, so the total above can be re-summed by hand
+    lines += [f"    {day}  {n}" for day, n in in_window(series, WINDOW_START, WINDOW_END)]
+    lines.append(f"  ours excluded   {ub['excluded']}")
     for day, recorded, taken, what in ub["exclusions_applied"]:
         # "taken of recorded" flags a row the day's downloads could not cover
         count = f"{taken}" if taken == recorded else f"{taken} of {recorded}"
@@ -124,6 +128,7 @@ def main(argv: "list[str] | None" = None) -> int:
             "window": [str(WINDOW_START), str(WINDOW_END)],
             "log_through": str(series[-1][0]) if series else None,
             "bar": BAR,
+            "series": [[str(day), n] for day, n in in_window(series, WINDOW_START, WINDOW_END)],
             **{k: v for k, v in ub.items() if k != "exclusions_applied"},
             "exclusions_applied": [
                 [str(d), recorded, taken, what]
