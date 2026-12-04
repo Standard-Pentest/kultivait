@@ -5,6 +5,8 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  schedule:
+    - cron: "23 5 * * 1"  # weekly; GitHub auto-disables this on a public repo after 60 idle days
 
 permissions:
   contents: read
