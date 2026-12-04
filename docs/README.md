@@ -10,7 +10,7 @@ Documentation in kultivait serves developers exploring or extending the proxy, c
 
 How to set up and use kultivait's features beyond the quickstart in the [top-level README](../README.md).
 
-- [docs/guides/setup.md](guides/setup.md) — The setup screen, the zero-to-local bootstrap, ollama and llama.cpp runtimes, and download integrity (for users)
+- [docs/guides/setup.md](guides/setup.md) — The setup screen, the consent-first ollama start, and tier detection (for users)
 - [docs/guides/connecting.md](guides/connecting.md) — Endpoints, the Pi coding agent, and the zero-config adoption paths (for users)
 - [docs/guides/api-providers.md](guides/api-providers.md) — Direct Anthropic, OpenAI, and OpenRouter tiers, credentials, and prompt caching (for users)
 - [docs/guides/gates-and-escalations.md](guides/gates-and-escalations.md) — `prune`, ambient gates, the compost pile, and escalation briefs (for users)

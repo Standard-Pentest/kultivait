@@ -34,21 +34,19 @@ uv tool install kultivait
 kultivait init
 ```
 
-This surveys THEIR machine: which local runtime is running (ollama, or
-llama.cpp's `llama-server` in router mode), which models it has, and which
-cloud CLIs (`claude` / `agy` / `gemini`) exist. The smallest capable model
-becomes the simple tier; the largest becomes the reasoning tier. Decisions are
-written to `~/.kultivait/config.toml` — editable by hand, and `init` can be
-re-run anytime.
+This surveys THEIR machine: whether ollama is serving, which models it
+has, and which cloud CLIs (`claude` / `agy` / `gemini`) exist. The smallest
+capable model becomes the simple tier; the largest becomes the reasoning
+tier. Decisions are written to `~/.kultivait/config.toml` — editable by
+hand, and `init` can be re-run anytime.
 
 No cloud CLIs? That is fine — local-only mode is a first-class citizen (see
 below).
 
-No local runtime at all? On an Apple Silicon Mac with ≥24GB of unified
-memory, `init` offers to bootstrap one for them: install llama.cpp via
-Homebrew, download RAM-sized models (SHA256-verified), write a tuned launch
-script, and start the server — asking before every step. Decline with
-`kultivait init --no-setup`.
+No local runtime installed? If ollama is present but idle, `init` asks
+before starting it — never on its own. No ollama at all? Point them at
+[ollama.com](https://ollama.com) first, then re-run `init`. Decline the
+whole screen with `kultivait init --no-setup`.
 
 ## Step 3 — Serve
 

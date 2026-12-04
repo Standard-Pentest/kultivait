@@ -90,8 +90,8 @@ upstream prefix caching without any prompt engineering on your side.
   requests toward instances that already hold a warm cache.
 - Set `cache_ttl = "5m"` (the default, billed at 1.25× on writes) or `"1h"`
   (2.0×) on any `api` tier. Anthropic bills cache reads at 0.1×. OpenAI
-  GPT-4o caches implicitly, and GPT-5.x reads bill at 0.1×. llama.cpp-class
-  targets don't cache and report zero cached tokens.
+  GPT-4o caches implicitly, and GPT-5.x reads bill at 0.1×. Local ollama
+  dispatches don't cache and report zero cached tokens.
 
 `kultivait harvest` reports what caching saved in its own "cache economics"
 block, separate from routing savings and metered cash.

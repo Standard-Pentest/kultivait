@@ -20,20 +20,11 @@ dispatch is tallied in a savings ledger.
 
 ## Requirements
 
-- macOS. The full zero-to-local bootstrap needs Apple Silicon with at least
-  24 GB of unified memory; less works with a smaller garden.
+- macOS.
 - A local model runtime: [ollama](https://ollama.com) with at least one
-  general model pulled — the default and best-supported path — or,
-  experimental, [llama.cpp](https://github.com/ggml-org/llama.cpp)'s
-  `llama-server` in router mode (see
-  [Using llama.cpp](docs/guides/setup.md#using-llamacpp-instead-of-ollama);
-  conditionally viable per ADR 0023 — its wiring fixes ship in v0.4.0, the
-  default runtime stays ollama).
-  `kultivait init` detects whichever is running and adapts to the models you
-  have.
-- An embedding model, which `kultivait init` fetches for you:
-  `nomic-embed-text` through ollama is 274 MB, and the llama.cpp path
-  downloads a 146 MB Q8_0 GGUF instead.
+  general model pulled. `kultivait init` detects it and adapts to the models
+  you have (llama.cpp support was removed in v0.5.0 — ADR 0027).
+- An embedding model: `ollama pull nomic-embed-text` (274 MB).
 - Python 3.12+, which [uv](https://docs.astral.sh/uv/) manages for you if
   you install by hand.
 - Optional: the `claude`, `agy`, or `gemini` CLIs on your PATH, for cloud
@@ -67,8 +58,8 @@ kultivait harvest   # watch the savings grow
 ```
 
 On first run, `init` opens a setup screen: a preparation checklist, then a
-chooser of gardens this machine can grow. If ollama is installed but nothing
-is serving, the screen asks which runtime to use before starting anything;
+chooser of the local models this machine already serves. If ollama is
+installed but nothing is serving, the screen asks before starting it;
 kultivait never starts ollama on its own. Your smallest capable model
 becomes the simple tier and your largest the reasoning tier, and any
 `claude`, `agy`, or `gemini` CLI becomes a cloud tier.
@@ -189,8 +180,8 @@ Run `kultivait <command> --help` for every option.
 
 ## Guides
 
-- [Setup](docs/guides/setup.md): the zero-to-local bootstrap on a Mac, how
-  ollama and llama.cpp take turns, and running on llama.cpp (experimental).
+- [Setup](docs/guides/setup.md): the setup screen, consent-first ollama
+  start, and how tiers are chosen from the models you have.
 - [Connecting your tools](docs/guides/connecting.md): both endpoints, the Pi
   coding agent, and the zero-config adoption paths, from wrapping one
   command to OS-level loopback.

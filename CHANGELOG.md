@@ -6,6 +6,41 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+The llama.cpp chapter closes: ollama is the only local runtime (ADR 0027),
+removing a dual-runtime tax that priced out in every llama.cpp-specific
+incident since v0.3.0.
+
+### Removed
+
+- The llama.cpp local runtime end to end (ADR 0027, superseding ADR 0023's
+  conditional GO and amending ADR 0026's parked route): `LlamaCppBackend`,
+  the Homebrew garden bootstrap (`bootstrap.py`), the GGUF model planner
+  (`hardware.py` garden half), the llama.cpp survey machinery, the
+  never-both-up runtime-handoff protocol, and every `llamacpp` branch in
+  config, CLI, server, setup, and TUI code. Remote API backends
+  (Anthropic/OpenAI/OpenRouter) and the distillation pipeline are untouched.
+- Config keys `embed_base_url` (llama.cpp-only) and the env vars
+  `KULTIVAIT_LLAMACPP_URL`, `KULTIVAIT_LLAMACPP_MODELS_DIR`, `LLAMA_CACHE`.
+- ~130 llama.cpp-specific tests, replaced where the behavior was shared by
+  ollama-fixture ports and new migration-guard tests.
+
+### Changed
+
+- **Breaking:** configs written by <=0.4.1 that reference llama.cpp
+  (`runtime = "llamacpp"`, `kind = "llamacpp"` tiers, `embed_base_url`) are
+  rejected by a migration guard with an actionable error — run
+  `kultivait init` to regenerate for ollama, then delete stale
+  `~/.kultivait/llamacpp-presets.ini`, `start-llamacpp.sh`, and
+  `llamacpp.log` if llama-server is no longer used.
+- `KULTIVAIT_RUNTIME` no longer selects a runtime; its presence pre-answers
+  the setup screen's start-ollama consent card. The card itself is now
+  "Start ollama?" — ollama is still never started without an explicit ask.
+- The deprecation window was consciously waived (recorded in ADR 0027):
+  the install base a deprecation protects did not exist yet, and the
+  v0.4.x tags preserve the full backend for reversibility.
+
 ## [0.4.1] - 2026-09-17
 
 The PyPI debut: kultivait is installable from the package index, and every

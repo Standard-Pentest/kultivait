@@ -1,6 +1,6 @@
 [project]
 name = "kultivait"
-version = "0.4.1"
+version = "0.5.0"
 description = "Local-first LLM routing proxy: weigh every prompt, route to the cheapest model that can carry it, tally the savings."
 readme = "README.md"
 authors = [
