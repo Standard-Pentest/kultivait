@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-from kultivait.backends import Backend, Completion
+from kultivait.backends import Backend, Completion, anthropic_messages_to_openai
 from kultivait.effort import resolve_effort
 from kultivait.escalations import EscalationStore
 from kultivait.gates import Gate
@@ -64,9 +64,12 @@ def _estimate_payload_tokens(messages: list[dict], tools: "list[dict] | None") -
 def _normalize(messages: list[dict]) -> list[dict]:
     """Flatten content blocks/parts to plain strings: backends (ollama, CLIs)
     understand neither Anthropic blocks nor OpenAI content parts.
-    Tool plumbing (assistant tool_calls, tool results) is preserved."""
+    Tool plumbing (assistant tool_calls, tool results) is preserved, in
+    either dialect: Claude-style tool_use and tool_result blocks become the
+    same tool_calls and tool rows the chat-completions endpoint passes
+    through, so a model sees what its tools returned."""
     out = []
-    for m in messages:
+    for m in anthropic_messages_to_openai(messages):
         norm = {"role": m.get("role", "user"), "content": _text_of(m.get("content") or "")}
         if m.get("tool_calls"):
             norm["tool_calls"] = m["tool_calls"]
@@ -853,20 +856,10 @@ def create_app(
             def event(etype: str, payload: dict) -> str:
                 return f"event: {etype}\ndata: {json.dumps({'type': etype, **payload})}\n\n"
 
-            def sse():
+            def relay():
                 t_dispatch = time.time()
                 t_first_delta: "float | None" = None
-                try:
-                    actual_tier, stream_iter = _dispatch_stream(route, tools)
-                except Exception as e:
-                    # headers are committed once the generator runs — surface
-                    # the provider error as an Anthropic error event instead
-                    # of an ASGI traceback that truncates the stream
-                    yield event(
-                        "error",
-                        {"error": {"type": "api_error", "message": _provider_error_text(e)}},
-                    )
-                    return
+                actual_tier, stream_iter = _dispatch_stream(route, tools)
                 yield event(
                     "message_start",
                     {
@@ -951,6 +944,20 @@ def create_app(
                             {"index": block_idx, "delta": {"type": "text_delta", "text": item}},
                         )
                 yield event("message_stop", {})
+
+            def sse():
+                # headers are committed once the generator runs, so a provider
+                # error leaves as an Anthropic error event — never an ASGI
+                # traceback that truncates the stream — before the first token
+                # or after the tenth. Nothing follows that event: the SDKs
+                # treat it as the end of a failed stream.
+                try:
+                    yield from relay()
+                except Exception as e:
+                    yield event(
+                        "error",
+                        {"error": {"type": "api_error", "message": _provider_error_text(e)}},
+                    )
 
             return StreamingResponse(sse(), media_type="text/event-stream")
 

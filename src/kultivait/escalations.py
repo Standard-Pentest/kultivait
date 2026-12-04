@@ -105,7 +105,12 @@ class EscalationStore:
         return rid
 
     def _records(self) -> list[dict]:
-        records = [json.loads(p.read_text()) for p in self._dir.glob("esc-*.json")]
+        records = []
+        for p in self._dir.glob("esc-*.json"):
+            try:
+                records.append(json.loads(p.read_text()))
+            except json.JSONDecodeError:
+                continue  # a crash cut this one off as it was written
         return sorted(records, key=lambda r: r["ts"])
 
     def list(self) -> list[Escalation]:

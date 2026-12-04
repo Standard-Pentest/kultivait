@@ -205,6 +205,10 @@ class TollboothQueue:
         self.escalations = escalations
         self.ledger = ledger
 
+        # Every request thread holds its own toll, and each hold rewrites the
+        # queue file from _pending: one lock for both. Never held while a
+        # hold waits — the answer needs it.
+        self._lock = threading.RLock()
         self._last_presence_ts: float = 0.0
         self._last_surface: str = ""
         self._pending: dict[str, TollTicket] = {}
@@ -292,16 +296,18 @@ class TollboothQueue:
             return ticket.default_auto_choice, "expired", None
 
         event = threading.Event()
-        self._pending[ticket.ticket_id] = ticket
-        self._sync_events[ticket.ticket_id] = event
-        self._write_queue_file()
-
-        deadline = time.time() + ticket.timeout_s
         mark = "expired"
         choice = ticket.default_auto_choice
         effort_override = None
 
         try:
+            # the registration write sits inside the try on purpose: a disk
+            # that refuses it must still reach the cleanup below
+            with self._lock:
+                self._pending[ticket.ticket_id] = ticket
+                self._sync_events[ticket.ticket_id] = event
+                self._write_queue_file()
+            deadline = time.time() + ticket.timeout_s
             while time.time() < deadline:
                 if event.is_set():
                     choice = self._results.get(ticket.ticket_id, ticket.default_auto_choice)
@@ -324,11 +330,12 @@ class TollboothQueue:
             if mark == "expired":
                 self._archive_missed_menu(ticket, choice=choice, reason="timeout")
         finally:
-            self._pending.pop(ticket.ticket_id, None)
-            self._sync_events.pop(ticket.ticket_id, None)
-            self._results.pop(ticket.ticket_id, None)
-            self._effort_overrides.pop(ticket.ticket_id, None)
-            self._write_queue_file()
+            with self._lock:
+                self._pending.pop(ticket.ticket_id, None)
+                self._sync_events.pop(ticket.ticket_id, None)
+                self._results.pop(ticket.ticket_id, None)
+                self._effort_overrides.pop(ticket.ticket_id, None)
+                self._write_queue_file()
 
         return choice, mark, effort_override
 
@@ -404,25 +411,27 @@ class TollboothQueue:
         """Answers a pending ticket. Wakes waiters and caches sticky choice.
         If ticket already expired, records counterfactual and returns False."""
         norm_choice = self._normalize_choice(choice)
-        if ticket_id in self._pending:
-            ticket = self._pending[ticket_id]
-            self._results[ticket_id] = norm_choice
-            self._effort_overrides[ticket_id] = effort_canonical
-            self._sticky_cache[ticket.fingerprint] = (norm_choice, effort_canonical, time.time())
+        with self._lock:
+            # one step while the ticket is still pending: record the answer,
+            # cache it, wake the waiter — before the hold's cleanup can pop it
+            ticket = self._pending.get(ticket_id)
+            if ticket is not None:
+                self._results[ticket_id] = norm_choice
+                self._effort_overrides[ticket_id] = effort_canonical
+                self._sticky_cache[ticket.fingerprint] = (norm_choice, effort_canonical, time.time())
+                if ticket_id in self._sync_events:
+                    self._sync_events[ticket_id].set()
+                if ticket_id in self._async_events:
+                    self._async_events[ticket_id].set()
+                return True
 
-            if ticket_id in self._sync_events:
-                self._sync_events[ticket_id].set()
-            if ticket_id in self._async_events:
-                self._async_events[ticket_id].set()
-            return True
-
-        cf = {
-            "ticket_id": ticket_id,
-            "ts": time.time(),
-            "choice": norm_choice,
-            "effort_canonical": effort_canonical,
-        }
-        self._counterfactuals.append(cf)
+            cf = {
+                "ticket_id": ticket_id,
+                "ts": time.time(),
+                "choice": norm_choice,
+                "effort_canonical": effort_canonical,
+            }
+            self._counterfactuals.append(cf)
         if self.ledger:
             self.ledger.record(
                 tier="counterfactual",
@@ -474,31 +483,36 @@ class TollboothQueue:
     def _write_queue_file(self) -> None:
         if not self.queue_path:
             return
-        self.queue_path.parent.mkdir(parents=True, exist_ok=True)
-        lines = []
-        for t in self._pending.values():
-            data = {
-                "ticket_id": t.ticket_id,
-                "fingerprint": t.fingerprint,
-                "created_at": t.created_at,
-                "timeout_s": t.timeout_s,
-                "default_auto_choice": t.default_auto_choice,
-                "original_prompt": t.original_prompt,
-                "task_type": t.task_type,
-                "complexity": t.complexity,
-                "options": [
-                    {
-                        "target": o.target,
-                        "display_name": o.display_name,
-                        "fit": o.fit,
-                        "effort": o.effort.canonical,
-                        "cli_flags": o.effort.cli_flags,
-                        "model_override": o.effort.model_override,
-                        "estimated_cost_usd": o.estimated_cost_usd,
-                        "prompt_to_send": o.prompt_to_send,
-                    }
-                    for o in t.options
-                ],
-            }
-            lines.append(json.dumps(data))
-        self.queue_path.write_text("\n".join(lines) + ("\n" if lines else ""))
+        with self._lock:
+            self.queue_path.parent.mkdir(parents=True, exist_ok=True)
+            lines = []
+            for t in self._pending.values():
+                data = {
+                    "ticket_id": t.ticket_id,
+                    "fingerprint": t.fingerprint,
+                    "created_at": t.created_at,
+                    "timeout_s": t.timeout_s,
+                    "default_auto_choice": t.default_auto_choice,
+                    "original_prompt": t.original_prompt,
+                    "task_type": t.task_type,
+                    "complexity": t.complexity,
+                    "options": [
+                        {
+                            "target": o.target,
+                            "display_name": o.display_name,
+                            "fit": o.fit,
+                            "effort": o.effort.canonical,
+                            "cli_flags": o.effort.cli_flags,
+                            "model_override": o.effort.model_override,
+                            "estimated_cost_usd": o.estimated_cost_usd,
+                            "prompt_to_send": o.prompt_to_send,
+                        }
+                        for o in t.options
+                    ],
+                }
+                lines.append(json.dumps(data))
+            # swapped in whole or not at all — `kultivait choose` reads this
+            # file while the server rewrites it
+            tmp = self.queue_path.with_name(self.queue_path.name + ".tmp")
+            tmp.write_text("\n".join(lines) + ("\n" if lines else ""))
+            tmp.replace(self.queue_path)

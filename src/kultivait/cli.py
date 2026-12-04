@@ -55,7 +55,9 @@ PRESENCE_PATH = KULTIVAIT_HOME / "presence.json"
 TOLL_ANSWERS_DIR = KULTIVAIT_HOME / "toll_answers"
 
 
-def _survey_ollama() -> "tuple[list[str], dict[str, int]]":
+def _survey_ollama(runtime: "str | None" = None) -> "tuple[list[str], dict[str, int]]":
+    """The models ollama serves, with their sizes. The setup screen passes
+    the runtime it just found; the linear init path passes nothing."""
     r = httpx.get(f"{OLLAMA_URL}/api/tags", timeout=10)
     r.raise_for_status()
     models = r.json().get("models", [])
@@ -427,6 +429,25 @@ def _start_tty_watcher(
     return t
 
 
+def _read_queue(q_path: Path) -> list[dict]:
+    """The tolls a queue file holds, minus any line it cannot read. The
+    server rewrites the file as tolls come and go; a half-written line is a
+    moment in that rewrite, not a reason to crash."""
+    try:
+        text = q_path.read_text()
+    except OSError:
+        return []
+    tolls = []
+    for line in text.splitlines():
+        try:
+            toll = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(toll, dict) and toll.get("ticket_id"):
+            tolls.append(toll)
+    return tolls
+
+
 def cmd_choose(
     args: argparse.Namespace | None = None,
     queue_path: Path | None = None,
@@ -444,20 +465,13 @@ def cmd_choose(
     except Exception:
         pass
 
-    if not q_path.exists():
-        tui.console.print("[dim]no pending tolls[/dim]")
-        return
-
     while True:
-        if not q_path.exists():
-            tui.console.print("[dim]no pending tolls[/dim]")
-            return
-        lines = [l.strip() for l in q_path.read_text().splitlines() if l.strip()]
-        if not lines:
+        tolls = _read_queue(q_path)
+        if not tolls:
             tui.console.print("[dim]no pending tolls[/dim]")
             return
 
-        ticket_data = json.loads(lines[0])
+        ticket_data = tolls[0]
         ticket_id = ticket_data.get("ticket_id")
         options = ticket_data.get("options", [])
         if not options:
@@ -513,8 +527,8 @@ def cmd_choose(
             pass
 
         time.sleep(0.15)
-        new_lines = [l.strip() for l in q_path.read_text().splitlines() if l.strip()]
-        if len(new_lines) <= 1 and (not new_lines or json.loads(new_lines[0]).get("ticket_id") == ticket_id):
+        remaining = _read_queue(q_path)
+        if len(remaining) <= 1 and (not remaining or remaining[0].get("ticket_id") == ticket_id):
             break
 
 

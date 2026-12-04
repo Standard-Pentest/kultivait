@@ -9,6 +9,8 @@ invariant on the export path.
 import json
 import socket
 import stat
+import threading
+import time
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -230,6 +232,66 @@ def test_label_last_targets_only_unlabeled(tmp_path):
     n = ledger.label_last(5, "accepted")
     assert n == 1  # row 2 only
     assert all(r.get("outcome_label") == "accepted" for r in ledger.read_rows())
+
+
+def _writers_append_during_the_read(path):
+    """A Ledger whose read step lets other writers in right after it, as the
+    running server does while `kultivait label` rewrites the file."""
+    class Racing(Ledger):
+        threads = []
+
+        def _fire(self):
+            for i in range(5):
+                t = threading.Thread(
+                    target=lambda i=i: Ledger(path).record(
+                        tier="t", local=True, tokens_in=1, tokens_out=1, cost_usd=0.0, late=i,
+                    )
+                )
+                t.start()
+                self.threads.append(t)
+            time.sleep(0.05)  # an unlocked writer lands before the rewrite goes on
+
+        def read_rows(self):  # the old read path
+            rows = super().read_rows()
+            self._fire()
+            return rows
+
+        def _lines(self):  # the read path that holds the lock
+            lines = super()._lines()
+            self._fire()
+            return lines
+
+    return Racing(path)
+
+
+def _twenty_rows(ledger):
+    for _ in range(20):
+        ledger.record(tier="t", local=True, tokens_in=10, tokens_out=1, cost_usd=0.0)
+
+
+def test_a_label_rewrite_keeps_rows_appended_meanwhile(tmp_path):
+    path = tmp_path / "l.jsonl"
+    _twenty_rows(Ledger(path))
+    racing = _writers_append_during_the_read(path)
+    racing.set_outcome_label(5, "accepted")
+    for t in racing.threads:
+        t.join(timeout=5)
+    rows = Ledger(path).read_rows()
+    assert len(rows) == 20 + len(racing.threads)  # every row that arrived during the rewrite
+    assert rows[4]["outcome_label"] == "accepted"
+
+
+def test_label_last_rewrites_once_and_keeps_rows_appended_meanwhile(tmp_path):
+    path = tmp_path / "l.jsonl"
+    _twenty_rows(Ledger(path))
+    racing = _writers_append_during_the_read(path)
+    assert racing.label_last(3, "accepted") == 3
+    for t in racing.threads:
+        t.join(timeout=5)
+    rows = Ledger(path).read_rows()
+    assert len(racing.threads) == 5  # one read for all three labels, not one each
+    assert len(rows) == 20 + len(racing.threads)
+    assert [r.get("outcome_label") for r in rows[:20]] == [None] * 17 + ["accepted"] * 3
 
 
 def test_record_returns_row_index(tmp_path):

@@ -1,6 +1,9 @@
 """Append-only JSONL ledger of routing decisions and the savings they earned."""
 
+import contextlib
+import fcntl
 import json
+import os
 import time
 from pathlib import Path
 
@@ -8,9 +11,25 @@ from pathlib import Path
 class Ledger:
     def __init__(self, path: Path, baseline_in: float = 3.0, baseline_out: float = 15.0):
         self._path = Path(path)
+        # One writer at a time across processes: the serve, `kultivait label`,
+        # `kultivait eval`. A side file, so replacing the ledger keeps the lock.
+        self._lock_path = self._path.with_name(self._path.name + ".lock")
         self._baseline_in = baseline_in  # USD per million input tokens at a frontier model
         self._baseline_out = baseline_out  # USD per million output tokens
         self._row_count: "int | None" = None
+        self._size: "int | None" = None  # the file's size after this object's last append
+
+    @contextlib.contextmanager
+    def _locked(self):
+        """Every append and every rewrite runs under this lock, so a rewrite
+        cannot drop a row that another process is appending."""
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock_path.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
     def record(
         self,
@@ -31,10 +50,12 @@ class Ledger:
         latency_s: float | None = None,
         first_token_ms: "int | None" = None,
         **extra,
-    ) -> None:
+    ) -> int:
         """Extra keyword fields (routing decision metadata, truncation flags,
         prompt snippets) are stored verbatim — the ledger is the analysis
-        substrate, so silent failure modes must leave a trace here."""
+        substrate, so silent failure modes must leave a trace here.
+
+        Returns the 1-based line number the row landed on."""
         if notional_usd is None:
             notional_usd = cost_usd
         entry = {
@@ -66,70 +87,124 @@ class Ledger:
         if first_token_ms is not None:
             entry["first_token_ms"] = int(first_token_ms)
         entry.update(extra)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._path.open("a") as f:
-            f.write(json.dumps(entry) + "\n")
-        # ADR 0025: the 1-based row index this dispatch landed on (the
-        # label surfaces key off it); lazily counted, then tracked in-memory
-        if self._row_count is None:
-            with self._path.open() as f:
-                self._row_count = sum(1 for _ in f)
-        else:
+        with self._locked():
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            size = self._path.stat().st_size if self._path.exists() else 0
+            if self._row_count is None or size != self._size:
+                # never counted, or another process appended since (kultivait
+                # eval, a second serve): the file decides
+                self._row_count = self._count_lines()
+            with self._path.open("a") as f:
+                if size and not self._ends_with_newline():
+                    # a crash left the last line half written: close it, so
+                    # this row does not fuse onto it
+                    f.write("\n")
+                f.write(json.dumps(entry) + "\n")
+                f.flush()
+                self._size = os.fstat(f.fileno()).st_size
+            # ADR 0025: the label surfaces key off this number
             self._row_count += 1
-        return self._row_count
+            return self._row_count
+
+    def _count_lines(self) -> int:
+        if not self._path.exists():
+            return 0
+        with self._path.open() as f:
+            return sum(1 for _ in f)
+
+    def _ends_with_newline(self) -> bool:
+        with self._path.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b"\n"
 
     # ---- ADR 0025 route-outcome labels ---------------------------------
 
-    def read_rows(self) -> "list[dict]":
+    def _lines(self) -> "list[tuple[int, str, dict | None]]":
+        """(line number, the line as written, its row). A line the parser
+        rejects — half written when a crash cut it — keeps its number and its
+        place, and has no row. A row's number is its line number."""
         if not self._path.exists():
             return []
+        out = []
         with self._path.open() as f:
-            return [json.loads(line) for line in f if line.strip()]
+            for number, line in enumerate(f, 1):
+                row = None
+                if line.strip():
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        row = None
+                out.append((number, line, row))
+        return out
+
+    def read_rows(self) -> "list[dict]":
+        return [row for _, _, row in self._lines() if row is not None]
 
     def recent_rows(self, n: int = 10) -> "list[tuple[int, dict]]":
         """(row_index, row) newest-last for the label surfaces; row_index is
-        the 1-based line number — stable because the file is append-only
-        except for label attachment."""
-        rows = self.read_rows()
-        return [(i + 1, r) for i, r in enumerate(rows)][-n:]
+        the 1-based line number."""
+        return [(number, row) for number, _, row in self._lines() if row is not None][-n:]
+
+    def _row_at(self, lines, row_index: int) -> dict:
+        for number, _, row in lines:
+            if number == row_index:
+                if row is None:
+                    raise IndexError(f"row {row_index} is not a whole ledger line")
+                return row
+        raise IndexError(f"row index {row_index} out of range (1..{len(lines)})")
+
+    def _rewrite(self, lines) -> None:
+        """Write the ledger back line for line: a torn line goes back as it
+        was, so no row's number moves."""
+        tmp = self._path.with_suffix(".jsonl.tmp")
+        with tmp.open("w") as f:
+            for _, raw, row in lines:
+                f.write(raw if row is None else json.dumps(row) + "\n")
+            f.flush()
+            self._size = os.fstat(f.fileno()).st_size
+        tmp.replace(self._path)
 
     def set_outcome_label(self, row_index: int, label: str) -> dict:
-        """Attach an outcome_label to a recorded dispatch row (atomic
-        rewrite of that line; the ledger stays append-only otherwise)."""
+        """Attach an outcome_label to a recorded dispatch row (one rewrite of
+        the file under the ledger's lock; the ledger stays append-only
+        otherwise)."""
         from kultivait.privacy import OUTCOME_LABELS
 
         if label not in OUTCOME_LABELS:
             raise ValueError(f"label must be one of {OUTCOME_LABELS}, got {label!r}")
-        rows = self.read_rows()
-        if not 1 <= row_index <= len(rows):
-            raise IndexError(f"row index {row_index} out of range (1..{len(rows)})")
-        rows[row_index - 1]["outcome_label"] = label
-        tmp = self._path.with_suffix(".jsonl.tmp")
-        with tmp.open("w") as f:
-            for r in rows:
-                f.write(json.dumps(r) + "\n")
-        tmp.replace(self._path)
-        return rows[row_index - 1]
+        with self._locked():
+            lines = self._lines()
+            row = self._row_at(lines, row_index)
+            row["outcome_label"] = label
+            self._rewrite(lines)
+            return row
 
     def label_last(self, n: int, label: str) -> int:
-        """Label the newest n rows that carry no outcome_label yet."""
-        rows = self.read_rows()
-        targets = [i + 1 for i, r in enumerate(rows) if not r.get("outcome_label")][-n:]
-        for idx in targets:
-            self.set_outcome_label(idx, label)
-        return len(targets)
+        """Label the newest n rows that carry no outcome_label, in one
+        rewrite."""
+        from kultivait.privacy import OUTCOME_LABELS
+
+        if label not in OUTCOME_LABELS:
+            raise ValueError(f"label must be one of {OUTCOME_LABELS}, got {label!r}")
+        with self._locked():
+            lines = self._lines()
+            targets = [
+                row for _, _, row in lines
+                if row is not None and not row.get("outcome_label")
+            ][-n:]
+            for row in targets:
+                row["outcome_label"] = label
+            if targets:
+                self._rewrite(lines)
+            return len(targets)
 
     def clear_outcome_label(self, row_index: int) -> dict:
-        rows = self.read_rows()
-        if not 1 <= row_index <= len(rows):
-            raise IndexError(f"row index {row_index} out of range (1..{len(rows)})")
-        rows[row_index - 1].pop("outcome_label", None)
-        tmp = self._path.with_suffix(".jsonl.tmp")
-        with tmp.open("w") as f:
-            for r in rows:
-                f.write(json.dumps(r) + "\n")
-        tmp.replace(self._path)
-        return rows[row_index - 1]
+        with self._locked():
+            lines = self._lines()
+            row = self._row_at(lines, row_index)
+            row.pop("outcome_label", None)
+            self._rewrite(lines)
+            return row
 
     def _energy_section(self, entries: list) -> dict:
         """ADR 0020: local-compute Wh only, estimated against a versioned
@@ -279,10 +354,7 @@ class Ledger:
         }
 
     def harvest(self) -> dict:
-        entries = []
-        if self._path.exists():
-            with self._path.open() as f:
-                entries = [json.loads(line) for line in f if line.strip()]
+        entries = [row for _, _, row in self._lines() if row is not None]
         prompt_entries = [e for e in entries if e.get("tag") != "counterfactual" and e.get("tier") != "counterfactual"]
         tokens_in = sum(e["tokens_in"] for e in prompt_entries)
         tokens_out = sum(e["tokens_out"] for e in prompt_entries)

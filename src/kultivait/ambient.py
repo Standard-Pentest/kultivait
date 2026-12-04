@@ -281,8 +281,12 @@ def install_claude(project_dir: Path, *, dry_run: bool = False) -> str:
     if settings_path.is_file():
         try:
             settings = json.loads(settings_path.read_text())
-        except Exception:
-            settings = {}
+        except (OSError, ValueError):
+            settings = None
+        if not isinstance(settings, dict):
+            # a comment, a trailing comma, a file that is not an object:
+            # writing it back would cost the user every setting in it
+            return f"unreadable {settings_path} — leaving untouched; fix its JSON and re-run"
     hooks = settings.setdefault("hooks", {})
     changed: list[str] = []
     for event, groups in INSTALL_CLAUDE_HOOKS.items():
@@ -305,7 +309,10 @@ def install_claude(project_dir: Path, *, dry_run: bool = False) -> str:
     )
     if not dry_run:
         settings_path.parent.mkdir(parents=True, exist_ok=True)
-        settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+        # written whole or not at all: a crash mid-write keeps the old file
+        tmp = settings_path.with_name(settings_path.name + ".tmp")
+        tmp.write_text(json.dumps(settings, indent=2) + "\n")
+        tmp.replace(settings_path)
         if scaffold:
             gates_toml.parent.mkdir(parents=True, exist_ok=True)
             gates_toml.write_text(GATES_TOML_TEMPLATE)

@@ -47,6 +47,14 @@ def test_render_transcript_covers_tools_and_roles():
     assert "[assistant] The file does not exist." in text
 
 
+def test_a_half_written_record_stops_no_listing(tmp_path):
+    # a crash can cut a record off as it is written; the others still list
+    store = EscalationStore(tmp_path)
+    store.save(MESSAGES, requested_tier="claude")
+    (tmp_path / "esc-torn.json").write_text('{"id": "esc-torn", "ts": 1.0, "requ')
+    assert [e.snippet for e in store.list()] == ["draft a technical spec for PDF reports"]
+
+
 def test_save_raw_menu_record(tmp_path):
     store = EscalationStore(tmp_path)
     menu_record = {

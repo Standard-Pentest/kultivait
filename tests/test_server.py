@@ -189,6 +189,42 @@ def test_tool_history_survives_normalization(tmp_path):
     assert sent[2] == {"role": "tool", "tool_call_id": "call_1", "content": "print('hi')"}
 
 
+def test_anthropic_tool_history_survives_normalization(tmp_path):
+    # Claude-dialect history keeps tool calls and results inside content
+    # blocks; flattening must not erase them before a backend sees them
+    client, backends = make_client(tmp_path, embed=lambda text: np.array([0.9, 0.1]))
+    client.post(
+        "/v1/messages",
+        json={
+            "model": "auto",
+            "max_tokens": 128,
+            "messages": [
+                {"role": "user", "content": "read a.py"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "text", "text": "Reading it now."},
+                        {"type": "tool_use", "id": "toolu_01", "name": "read", "input": {"path": "a.py"}},
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_01", "content": "print('hi')"},
+                        {"type": "text", "text": "now rename the var"},
+                    ],
+                },
+            ],
+        },
+    )
+    sent = next(b for b in backends.values() if b.calls).calls[0]
+    assert sent[1]["content"] == "Reading it now."
+    assert sent[1]["tool_calls"][0]["id"] == "toolu_01"
+    assert sent[1]["tool_calls"][0]["function"] == {"name": "read", "arguments": '{"path": "a.py"}'}
+    assert sent[2] == {"role": "tool", "tool_call_id": "toolu_01", "content": "print('hi')"}
+    assert sent[3] == {"role": "user", "content": "now rename the var"}
+
+
 TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
 A_TOOL_CALL = {
     "id": "call_9",
@@ -1248,6 +1284,21 @@ def _overflow_backend(name="llama3.1:8b", local=True):
     return Overflowing(name, local=local)
 
 
+def _dropping_backend(name="llama3.1:8b", local=True):
+    """A provider that streams its first delta, then dies. The failure lands
+    after _dispatch_stream's priming next(), so only the relay loop itself
+    can catch it."""
+    class Dropping(FakeBackend):
+        def stream(self, messages, tools=None, effort_flags=None, model_override=None, **kwargs):
+            self.calls.append(messages)
+            self.tools_seen.append(tools)
+            yield "answered by "
+            raise ConnectionError("provider closed the connection")
+            yield  # pragma: no cover — makes this a generator function
+
+    return Dropping(name, local=local)
+
+
 def _bare_client(tmp_path, backends, embed=lambda text: np.array([1.0, 0.0]),
                  preprocess_generate=None, tollbooth=None):
     app = create_app(
@@ -1330,6 +1381,57 @@ def test_stream_provider_error_without_fallback_ends_cleanly(tmp_path):
     assert resp.status_code == 200
     assert resp.text.endswith("data: [DONE]\n\n")
     assert "exceeds the available context size" in resp.text  # the provider's own reason, surfaced
+
+
+def test_anthropic_stream_survives_a_provider_dying_mid_stream(tmp_path):
+    """A provider that dies after its first token on the Claude-style
+    endpoint: the stream must end with the backend's own diagnostic as an
+    Anthropic error event, not an ASGI traceback and a dead connection.
+    Nothing follows the error — both official SDKs stop reading there, and a
+    trailing message_stop would hand a lenient client a 'complete' message
+    that was cut short."""
+    dropping = _dropping_backend()
+    client = _bare_client(
+        tmp_path,
+        {"llama3.1:8b": dropping, "claude": FakeBackend("claude", local=False)},
+    )
+    resp = client.post(
+        "/v1/messages",
+        json={
+            "model": "auto",
+            "max_tokens": 1024,
+            "stream": True,
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+    assert resp.status_code == 200
+    events = parse_sse(resp.text)
+    assert [e["type"] for e in events] == ["message_start", "content_block_start", "content_block_delta", "error"]
+    assert events[-1]["error"]["type"] == "api_error"
+    assert "provider closed the connection" in events[-1]["error"]["message"]
+
+
+def test_anthropic_stream_provider_error_before_first_token_is_one_error_event(tmp_path):
+    """The same exit when the provider fails before any token: one error
+    event and no message_start — the shape both failures share."""
+    overflow = _overflow_backend()
+    client = _bare_client(
+        tmp_path,
+        {"llama3.1:8b": overflow, "claude": FakeBackend("claude", local=False)},
+    )
+    resp = client.post(
+        "/v1/messages",
+        json={
+            "model": "auto",
+            "max_tokens": 1024,
+            "stream": True,
+            "messages": [{"role": "user", "content": "hello"}],
+        },
+    )
+    assert resp.status_code == 200
+    events = parse_sse(resp.text)
+    assert [e["type"] for e in events] == ["error"]
+    assert "exceeds the available context size" in events[0]["error"]["message"]
 
 
 def test_nonstream_provider_error_returns_error_json(tmp_path):

@@ -1,3 +1,5 @@
+import json
+
 from kultivait.ledger import Ledger
 
 
@@ -296,6 +298,70 @@ def test_harvest_reports_counterfactuals(tmp_path):
     assert stats["prompts"] == 1  # only the routed prompt counts
     assert stats["counterfactuals"] == 1
     assert stats["toll_activity"]["counterfactuals"] == 1
+
+
+# ----------------------------------------------------------------------
+# a ledger shared by several processes, and one that was cut mid-write
+# ----------------------------------------------------------------------
+
+
+def _row(i, **extra):
+    return dict(tier="t", local=True, tokens_in=1, tokens_out=1, cost_usd=0.0, i=i, **extra)
+
+
+def test_a_torn_last_line_stops_no_reader(tmp_path):
+    # a crash or a full disk can leave the last line half written; totals and
+    # labels carry on without it
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path)
+    for i in range(3):
+        ledger.record(**_row(i))
+    with path.open("a") as f:
+        f.write('{"ts": 1.0, "tier": "t", "local": tr')
+    assert [r["i"] for r in ledger.read_rows()] == [0, 1, 2]
+    assert ledger.harvest()["prompts"] == 3
+    assert [n for n, _ in ledger.recent_rows(2)] == [2, 3]
+    ledger.set_outcome_label(3, "accepted")
+    assert ledger.read_rows()[2]["outcome_label"] == "accepted"
+
+
+def test_a_row_keeps_its_line_number_past_a_torn_line(tmp_path):
+    # the dashboard labels by line number, so a bad line keeps its place
+    path = tmp_path / "ledger.jsonl"
+    path.write_text(
+        json.dumps(_row(0)) + "\n"
+        + '{"ts": 1.0, "ti' + "\n"  # a torn tail that a later append closed off
+        + json.dumps(_row(2)) + "\n"
+    )
+    ledger = Ledger(path)
+    assert [n for n, _ in ledger.recent_rows()] == [1, 3]
+    ledger.set_outcome_label(3, "accepted")
+    lines = path.read_text().splitlines()
+    assert len(lines) == 3  # nothing shifted
+    assert json.loads(lines[2])["outcome_label"] == "accepted"
+    assert ledger.harvest()["prompts"] == 2
+
+
+def test_a_new_row_starts_on_a_fresh_line_after_a_torn_tail(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    ledger = Ledger(path)
+    ledger.record(**_row(0))
+    with path.open("a") as f:
+        f.write('{"ts": 1.0, "ti')  # no newline at the end
+    assert ledger.record(**_row(1)) == 3  # the torn line is line 2; this row is line 3
+    assert [r["i"] for r in ledger.read_rows()] == [0, 1]  # it did not fuse onto the torn one
+
+
+def test_the_row_index_follows_what_another_process_appended(tmp_path):
+    # kultivait eval (or a second serve) writes to the same file from its own
+    # process; the count must follow the file, not this object's memory
+    path = tmp_path / "ledger.jsonl"
+    server, other = Ledger(path), Ledger(path)
+    for _ in range(10):
+        server.record(**_row(0))
+    other.record(**_row(1))
+    other.record(**_row(2))
+    assert server.record(**_row(3)) == 13
 
 
 

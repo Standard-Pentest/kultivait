@@ -49,6 +49,32 @@ def test_cmd_init_non_tty_stays_linear_even_on_first_run(monkeypatch, tmp_path):
     assert not (tmp_path / "onboarding.json").exists()  # linear path never marks
 
 
+def test_the_setup_screen_survives_the_production_survey_wiring(monkeypatch):
+    """The screen hands its survey the runtime name. The survey it is wired
+    to (cli.py: RealDriver(survey=_survey_ollama)) must take it, or the
+    chooser lists no model; the screen swallows the error, so only this
+    wiring test can see it."""
+    from types import SimpleNamespace
+
+    from kultivait import setup_screen
+
+    models = [{"name": "qwen3:14b", "size": 9 << 30}, {"name": "llama3.1:8b", "size": 5 << 30}]
+
+    def serving_models(url, timeout=None):
+        return httpx.Response(200, json={"models": models}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", serving_models)
+    driver = setup_screen.RealDriver(
+        scan=lambda: SimpleNamespace(chip="fake", ram_gb=16.0),
+        probe=lambda: "ollama",
+        survey=cli._survey_ollama,
+        clis=lambda: [],
+    )
+    prep = driver.prepare(lambda *event: None)
+    assert prep.models == ("qwen3:14b", "llama3.1:8b")
+    assert prep.sizes["qwen3:14b"] == 9 << 30
+
+
 def _routing_env(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
     monkeypatch.setattr(cli.onboarding, "ONBOARDING_PATH", tmp_path / "onboarding.json")
