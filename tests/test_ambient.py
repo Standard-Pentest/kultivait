@@ -296,6 +296,20 @@ def test_install_claude_dry_run_changes_nothing(tmp_path):
     assert not (tmp_path / ".kultivait" / "gates.toml").exists()
 
 
+def test_install_claude_leaves_a_settings_file_it_cannot_read_alone(tmp_path):
+    # a hand-edited file with a comment, or one that is not an object: the
+    # user's settings survive an install that cannot understand them
+    settings = tmp_path / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    for text in ('// mine\n{"model": "opus", "permissions": {"allow": ["Bash(git:*)"]}}', "[1, 2, 3]"):
+        settings.write_text(text)
+        for dry_run in (False, True):
+            report = ambient.install_claude(tmp_path, dry_run=dry_run)
+            assert settings.read_text() == text
+            assert "leaving untouched" in report
+        assert not (tmp_path / ".kultivait" / "gates.toml").exists()
+
+
 def test_uninstall_claude_removes_ours_keeps_foreign(tmp_path):
     ambient.install_claude(tmp_path)
     settings_path = tmp_path / ".claude" / "settings.json"
