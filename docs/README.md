@@ -71,6 +71,7 @@ Historical design blueprints and empirical findings documenting the implementati
 - [docs/superpowers/specs/2026-09-09-learned-centroids-design.md](superpowers/specs/2026-09-09-learned-centroids-design.md) — Design for offline centroid recalibration from routing history (trust-weighted blend, shadow, cutover) (for contributors)
 - [docs/superpowers/specs/2026-09-10-runtime-consent-design.md](superpowers/specs/2026-09-10-runtime-consent-design.md) — Design for the setup screen's "Choose your runtime" card, so ollama is never started without consent (for TUI developers)
 - [docs/superpowers/specs/2026-12-03-remove-llamacpp-runtime-design.md](superpowers/specs/2026-12-03-remove-llamacpp-runtime-design.md) — Design for the llama.cpp removal: what was deleted, collapsed, and guarded (for contributors)
+- [docs/superpowers/specs/2026-12-04-axis7-install-counting-design.md](superpowers/specs/2026-12-04-axis7-install-counting-design.md) — Design for counting cold installs without telemetry: an upper bound from index statistics, a lower bound from pull-only confirmations, and a verdict rule committed before the numbers are read *(proposed; for the Track 6 gate review)*
 
 ---
 
