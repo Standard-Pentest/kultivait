@@ -136,9 +136,9 @@ curl -s https://pypistats.org/api/packages/kultivait/overall?mirrors=false \
   | python3 -c "import json,sys; [print(r['date'], r['downloads']) for r in json.load(sys.stdin)['data']]"
 ```
 
-After the pin: the script's window sums match a hand sum of this series; a
-row added to the exclusion table lowers U by its count; and the suite stays
-green.
+After the pin: the script's window sums match a hand sum of this series; an
+exclusion row lowers U by what its day's downloads can cover, and not
+before the log reaches that day; and the suite stays green.
 
 ## Decisions, taken 2026-12-04
 
