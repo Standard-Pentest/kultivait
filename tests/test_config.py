@@ -120,6 +120,25 @@ def test_config_roundtrip(tmp_path):
     ]
 
 
+def test_the_toll_keys_a_config_file_carries_are_read_back(tmp_path):
+    """save_config writes toll_timeout_s and toll_enabled into every
+    config.toml, and load_config skipped both: a toll shortened or switched
+    off in the file changed nothing."""
+    import pytest
+
+    path = tmp_path / "config.toml"
+    save_config(Config(toll_timeout_s=12.5, toll_enabled=False), path)
+    assert "toll_timeout_s = 12.5" in path.read_text()  # the file does carry them
+    loaded = load_config(path)
+    assert loaded.toll_timeout_s == 12.5
+    assert loaded.toll_enabled is False
+
+    # a quoted false is not a false; say so rather than read it as true
+    path.write_text(path.read_text().replace("toll_enabled = false", 'toll_enabled = "false"'))
+    with pytest.raises(ValueError, match="toll_enabled"):
+        load_config(path)
+
+
 def test_detect_maps_models_to_tiers_by_size():
     config = detect(
         ollama_models=["mistral:7b", "qwen2.5:14b", "nomic-embed-text:latest"],
