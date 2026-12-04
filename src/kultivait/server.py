@@ -118,6 +118,7 @@ def _default_preprocess_generate_for(
     chat_base_url: str = "http://localhost:11434",
     model: str | None = None,
     num_ctx: int = 32768,
+    timeout_s: float = 600.0,
 ):
     import re
 
@@ -141,7 +142,11 @@ def _default_preprocess_generate_for(
         }
         if actual_model.startswith("qwen3"):
             payload["think"] = False
-        r = httpx.post(f"{chat_base_url}/api/chat", json=payload, timeout=600)
+        # the call gives up on its own at the deadline: run_preprocessor has
+        # stopped waiting by then, and a worker left blocked would outlive
+        # the request by the rest of a ten-minute timeout
+        r = httpx.post(f"{chat_base_url}/api/chat", json=payload,
+                       timeout=httpx.Timeout(timeout_s, connect=5.0))
         r.raise_for_status()
         text = r.json()["message"]["content"]
         clean_text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
@@ -176,7 +181,7 @@ def create_app(
     length_rule_max_tokens: int = 8192,
 ) -> FastAPI:
     if preprocess_generate is None:
-        preprocess_generate = _default_preprocess_generate_for()
+        preprocess_generate = _default_preprocess_generate_for(timeout_s=preprocess_timeout_s)
     if distill_seat is None:
         distill_seat = DistillSeat("qwen3.5:4b", "", "off")
 

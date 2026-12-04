@@ -249,6 +249,25 @@ def test_a_clients_token_limit_reaches_the_backend(tmp_path):
     assert backends["llama3.1:8b"].max_tokens_seen == [123, 456, 789, 321, 654, None, None, None, None]
 
 
+def test_the_preprocessors_own_call_gives_up_at_the_configured_deadline(monkeypatch):
+    """preprocess_timeout_s bounds how long a contested request waits on the
+    preprocessor. The HTTP call behind it ran on a ten-minute timeout of its
+    own, so every request that gave up left a worker waiting out the rest."""
+    import httpx
+
+    from kultivait.server import _default_preprocess_generate_for
+
+    seen = {}
+
+    def post(url, json=None, timeout=None):
+        seen["timeout"] = timeout
+        return httpx.Response(200, json={"message": {"content": "{}"}}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    _default_preprocess_generate_for(timeout_s=12.5)("any-model", "a prompt")
+    assert seen["timeout"].read == 12.5
+
+
 TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
 A_TOOL_CALL = {
     "id": "call_9",
@@ -645,6 +664,37 @@ def test_contested_preprocessor_timeout_falls_back_to_router(tmp_path):
     assert resp.json()["model"] == "claude"
     # Fallback uses original message
     assert backends["claude"].calls[0] == [{"role": "user", "content": "timeout prompt"}]
+
+
+def test_contested_preprocessor_hang_falls_back_within_the_deadline(tmp_path):
+    """The timeout above is one the preprocessor raises itself. A real one
+    just hangs: the request must still move on at preprocess_timeout_s, on
+    the router's verdict, instead of waiting the hang out."""
+    release = threading.Event()
+
+    def hangs(model: str, prompt: str):
+        release.wait(3)
+        return "{}", 0.0
+
+    client, _ = make_client(
+        tmp_path,
+        embed=lambda text: np.array([0.71, 0.70]),
+        preprocess_generate=hangs,
+        preprocess_timeout_s=0.2,
+    )
+    try:
+        started = time.monotonic()
+        resp = client.post(
+            "/v1/chat/completions",
+            json={"model": "auto", "messages": [{"role": "user", "content": "a hung preprocessor"}]},
+        )
+        waited = time.monotonic() - started
+    finally:
+        release.set()
+
+    assert resp.status_code == 200
+    assert resp.json()["kultivait"]["preprocess_mark"] == "preprocess_timeout"
+    assert waited < 1.5  # the deadline, not the hang
 
 
 def test_contested_preprocessor_parse_fail_falls_back_to_router(tmp_path):

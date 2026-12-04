@@ -566,6 +566,7 @@ def build_serve_app():
             chat_base_url=config.chat_base_url,
             model=config.distill_model,
             num_ctx=config.num_ctx,
+            timeout_s=config.preprocess_timeout_s,
         )
     except TypeError:
         preprocess_generate = _default_preprocess_generate_for()
