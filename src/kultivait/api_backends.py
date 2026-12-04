@@ -782,6 +782,9 @@ class AnthropicBackend:
             cost_usd=cost_usd,
             local=False,
             tool_calls=tool_calls,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_create,
+            cache_ttl=self.cache_ttl if (cache_read or cache_create) else "",
         )
 
 
@@ -1044,6 +1047,9 @@ class OpenAIBackend:
             cost_usd=cost_usd,
             local=False,
             tool_calls=tool_calls,
+            cache_read_tokens=cached_toks,
+            cache_write_tokens=cache_write_toks,
+            cache_ttl=self.cache_ttl if (cached_toks or cache_write_toks) else "",
         )
 
 
@@ -1313,6 +1319,8 @@ class OpenRouterBackend:
         or_write = int(pt_details.get("cache_write_tokens", 0))
         or_a_read = int(usage.get("cache_read_input_tokens", 0))
         or_a_write = int(usage.get("cache_creation_input_tokens", 0))
+        or_reads = max(or_cached, or_a_read)
+        or_writes = max(or_write, or_a_write)
         if "cost" in usage and usage["cost"] is not None:
             cost_usd = float(usage["cost"])  # provider ground truth (ADR 0005)
         else:
@@ -1336,4 +1344,7 @@ class OpenRouterBackend:
             cost_usd=cost_usd,
             local=False,
             tool_calls=tool_calls,
+            cache_read_tokens=or_reads,
+            cache_write_tokens=or_writes,
+            cache_ttl=self.cache_ttl if (or_reads or or_writes) else "",
         )

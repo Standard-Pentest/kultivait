@@ -156,3 +156,40 @@ def test_no_stale_prompt_caching_beta_header():
     assert "anthropic-beta" not in {k.lower() for k in sent}  # caching is GA — no beta header
     assert sent.get("x-api-key") == "sk-ant"
     assert sent.get("anthropic-version") == "2023-06-01"
+
+
+# ------------------------------------------------------ the streamed record
+
+
+def _final_completion(backend, method: str):
+    """What a dispatch path ends with: complete() returns it, stream() yields
+    it after its last delta."""
+    out = getattr(backend, method)([{"role": "user", "content": "hi"}])
+    return out if method == "complete" else [c for c in out if not isinstance(c, str)][-1]
+
+
+@pytest.mark.parametrize("make_backend, wire", [
+    (lambda client: AnthropicBackend(api_key="sk-ant", client=client, price_in=2.0, price_out=10.0),
+     _anthropic_cached_stream(100, 500, 1000)),
+    (lambda client: OpenAIBackend(api_key="sk-test", client=client, price_in=2.5, price_out=10.0),
+     _openai_tool_stream(cached=6000, cache_write=1000, prompt=3000, completion=20)),
+    (lambda client: OpenRouterBackend(model="openai/gpt-5.6-terra", api_key="sk-or", client=client,
+                                      price_in=2.0, price_out=12.0),
+     _openai_tool_stream(cached=6000, cache_write=1000, prompt=3000, completion=20)),
+], ids=["anthropic", "openai", "openrouter"])
+def test_a_streamed_request_records_the_cache_tokens_its_cost_was_priced_on(make_backend, wire):
+    """Agents stream nearly every request. Each paid backend's stream() priced
+    the cache reads and writes it saw and then built its final Completion
+    without them, so the ledger recorded a cache hit as zero on most paid
+    traffic."""
+    def fresh():
+        client = httpx.Client(transport=httpx.MockTransport(
+            lambda r: httpx.Response(200, content=wire, headers={"content-type": "text/event-stream"})))
+        return make_backend(client)
+
+    buffered = _final_completion(fresh(), "complete")
+    streamed = _final_completion(fresh(), "stream")
+    assert buffered.cache_read_tokens > 0 and buffered.cache_write_tokens > 0  # the wire carried both
+    assert streamed.cost_usd == pytest.approx(buffered.cost_usd)
+    assert (streamed.cache_read_tokens, streamed.cache_write_tokens, streamed.cache_ttl) == (
+        buffered.cache_read_tokens, buffered.cache_write_tokens, buffered.cache_ttl)
