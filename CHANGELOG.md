@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Axis 7 install counting (ADR 0028): Track 6's "N=25 cold installs"
+  criterion gets a pinned window, 2026-11-14 through 2027-02-12, and a
+  measurement that adds no telemetry. PyPI's public download log is the
+  upper bound, installs confirmed by their own action are the lower bound,
+  and the verdict rule was fixed before the rest of the window could be
+  read. `experiments/axis7_downloads.py` is the maintainer-run instrument.
+
 ## [0.5.0] - 2026-12-04
 
 The llama.cpp chapter closes: ollama is the only local runtime (ADR 0027),
