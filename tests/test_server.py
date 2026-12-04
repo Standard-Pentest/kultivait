@@ -189,6 +189,42 @@ def test_tool_history_survives_normalization(tmp_path):
     assert sent[2] == {"role": "tool", "tool_call_id": "call_1", "content": "print('hi')"}
 
 
+def test_anthropic_tool_history_survives_normalization(tmp_path):
+    # Claude-dialect history keeps tool calls and results inside content
+    # blocks; flattening must not erase them before a backend sees them
+    client, backends = make_client(tmp_path, embed=lambda text: np.array([0.9, 0.1]))
+    client.post(
+        "/v1/messages",
+        json={
+            "model": "auto",
+            "max_tokens": 128,
+            "messages": [
+                {"role": "user", "content": "read a.py"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "text", "text": "Reading it now."},
+                        {"type": "tool_use", "id": "toolu_01", "name": "read", "input": {"path": "a.py"}},
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "toolu_01", "content": "print('hi')"},
+                        {"type": "text", "text": "now rename the var"},
+                    ],
+                },
+            ],
+        },
+    )
+    sent = next(b for b in backends.values() if b.calls).calls[0]
+    assert sent[1]["content"] == "Reading it now."
+    assert sent[1]["tool_calls"][0]["id"] == "toolu_01"
+    assert sent[1]["tool_calls"][0]["function"] == {"name": "read", "arguments": '{"path": "a.py"}'}
+    assert sent[2] == {"role": "tool", "tool_call_id": "toolu_01", "content": "print('hi')"}
+    assert sent[3] == {"role": "user", "content": "now rename the var"}
+
+
 TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
 A_TOOL_CALL = {
     "id": "call_9",

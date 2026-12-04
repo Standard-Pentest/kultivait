@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-from kultivait.backends import Backend, Completion
+from kultivait.backends import Backend, Completion, anthropic_messages_to_openai
 from kultivait.effort import resolve_effort
 from kultivait.escalations import EscalationStore
 from kultivait.gates import Gate
@@ -64,9 +64,12 @@ def _estimate_payload_tokens(messages: list[dict], tools: "list[dict] | None") -
 def _normalize(messages: list[dict]) -> list[dict]:
     """Flatten content blocks/parts to plain strings: backends (ollama, CLIs)
     understand neither Anthropic blocks nor OpenAI content parts.
-    Tool plumbing (assistant tool_calls, tool results) is preserved."""
+    Tool plumbing (assistant tool_calls, tool results) is preserved, in
+    either dialect: Claude-style tool_use and tool_result blocks become the
+    same tool_calls and tool rows the chat-completions endpoint passes
+    through, so a model sees what its tools returned."""
     out = []
-    for m in messages:
+    for m in anthropic_messages_to_openai(messages):
         norm = {"role": m.get("role", "user"), "content": _text_of(m.get("content") or "")}
         if m.get("tool_calls"):
             norm["tool_calls"] = m["tool_calls"]
