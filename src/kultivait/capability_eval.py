@@ -208,6 +208,9 @@ def run_task(
     target_name: str = "target",
 ) -> tuple[list[dict], list[dict], int, int, float]:
     """Dispatches a multi-turn tool-loop task directly to a backend."""
+    # the grid runs every task once per target and effort: each run meets
+    # the task's scripted failures from the first call
+    reset_mock_counts()
     messages = [dict(m) for m in task.messages]
     if task.context_text:
         messages.insert(0, {"role": "system", "content": task.context_text})
