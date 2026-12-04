@@ -1279,7 +1279,9 @@ def cmd_hook_ide(args: argparse.Namespace) -> None:
             continue
 
         result = patch_ide(ide, path, base, dry_run=args.dry_run)
-        if result["dry_run"]:
+        if result.get("note"):
+            print(f"  {ide}: {result['note']}")
+        elif result["dry_run"]:
             print(f"  {ide} [dry-run] would set: {', '.join(result['keys_set'])}")
         elif result["patched"]:
             print(f"  {ide}: patched {', '.join(result['keys_set'])} (backup: {result['backup']})")
