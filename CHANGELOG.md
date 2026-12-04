@@ -10,6 +10,11 @@ Eight defects from a full audit of the repository — what a model is told
 its tools returned, what a rewrite keeps when something else is writing, and
 what a client is told when a provider fails midway.
 
+A second pass takes the twelve the audit rated one rung lower: what a
+streamed request is charged for, what a client's token limit is worth, what a
+caller is told when its prompt will not fit the model that must hold it, and
+what a wheel carries.
+
 ### Fixed
 
 - The Claude-style endpoint keeps a conversation's tool history. `POST
@@ -38,6 +43,73 @@ what a client is told when a provider fails midway.
 - The toll queue takes one lock across its rewrite and its cleanup, so a
   write the disk refuses no longer strands a ticket for the tty watcher to
   offer forever.
+- Two gates firing in the same second each keep their own brief. Each named
+  its file by counting the briefs already on disk, so the second writer
+  overwrote the first; a name is now claimed by creating the file, and a
+  taken one moves on to the next number.
+- A streamed request records the cache tokens its cost was priced on. The
+  paid backends' `stream()` priced the cache reads and writes it saw and
+  then returned a completion without them, so the ledger showed a cache hit
+  as zero on most paid traffic — agents stream nearly every request.
+- A client's token limit reaches the backend it was sent to. Both endpoints
+  take one — the Claude-style endpoint requires it — and the relay dropped
+  it, so every backend answered to its own default. On ollama it becomes
+  `num_predict`; OpenAI's newer `max_completion_tokens` wins when a client
+  sends both names.
+- The direct OpenAI backend sends only OpenAI's fields. It carried
+  OpenRouter's cache policy to `api.openai.com` — Anthropic-form
+  `cache_control` markers and `session_id`, neither a defined field there,
+  where ADR 0018 sends both to OpenRouter alone — and set `reasoning_effort`
+  on every model, its own default `gpt-4o` among them.
+- The toll keys a config file carries are read back. `kultivait init` writes
+  `toll_timeout_s` and `toll_enabled` into every `config.toml`, and
+  `load_config` skipped both: a toll shortened or switched off in the file
+  changed nothing. A quoted `"false"` is now refused by name instead of
+  reading as true.
+- Every run of an eval task meets its scripted failures from the start. The
+  call counter behind a scripted tool response was never cleared between
+  runs, so only the first target-and-effort combination met the task's
+  failures and every later one met the repeating final answer.
+- A prompt the local model cannot hold is refused, not clipped. When the
+  exit protocol leaves a request to the local model — withheld from the
+  cloud under `ask` or `block`, or with no frontier configured — and it is
+  past that model's context window, ollama drops its beginning, the system
+  prompt included, and the caller got a 200 written without its
+  instructions. The server now answers 400 with both limits, the lever that
+  lets the cloud take it, and the id of the archived conversation. The
+  length rule's own threshold is untouched.
+- `preprocess_timeout_s` is a deadline. It was only compared after the
+  preprocessor answered, so a hung local model held a contested request for
+  as long as the HTTP client's own timeout. The wait now gives up at the
+  configured time and the request continues unrouted.
+- `kultivait hook ide` leaves a settings file it cannot read alone, and
+  keeps the first backup. One comment in VS Code's `settings.json` crashed
+  the patcher, and a re-patch overwrote the pre-kultivait backup with the
+  already-patched file, so `--restore` put the proxy back instead of the
+  original.
+- A command run before `kultivait init` says so instead of a traceback.
+  With no config, every command that loads one probes for a serving
+  runtime; on a machine with nothing serving, that probe's connection error
+  escaped. The command now names what is missing and points at
+  `kultivait init`.
+- The dashboard starts a serve that exists. With nothing serving,
+  `kultivait dashboard` starts one pointed at
+  `kultivait.server:create_app_factory`, which did not exist, so the spawn
+  died on import. `serve` and the dashboard now share one app builder.
+- `kultivait eval` works from an installed wheel. Both corpora lived in the
+  repository's `evals/` directory, which a wheel does not carry, so from a
+  PyPI install every eval died on `FileNotFoundError`. They now sit under
+  the package, where the wheel carries them.
+
+### Removed
+
+- Eight functions with no caller are gone, with the tests that existed only
+  for them: the template `hello`, `credentials.write_credentials` and
+  `mask_key`, `DistillSeat.shadow_on`, `TrainReport.abort_error`,
+  `load_effort_overrides`, `runtimes.stop_ollama` and
+  `TollboothQueue.hold_ticket_async`. The bake-off and ladder of ADR 0015,
+  the teacher ensemble of #113 and #126, and ADR 0017's seat swap are kept:
+  nothing wires them up yet, but a decision stands behind each.
 
 ## [0.5.1] - 2026-12-04
 
