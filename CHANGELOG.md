@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-03
+## [0.5.0] - 2026-12-04
 
 The llama.cpp chapter closes: ollama is the only local runtime (ADR 0027),
 removing a dual-runtime tax that priced out in every llama.cpp-specific
@@ -188,7 +188,8 @@ First public release.
   canonical links, reproduced claims, secrets sweep) recorded at
   `docs/launch-checklist-2026-09-03.md`.
 
-[Unreleased]: https://github.com/Standard-Pentest/kultivait/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/Standard-Pentest/kultivait/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Standard-Pentest/kultivait/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/Standard-Pentest/kultivait/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/Standard-Pentest/kultivait/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Standard-Pentest/kultivait/compare/v0.2.0...v0.3.0
