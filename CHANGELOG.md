@@ -186,7 +186,7 @@ First public release.
 
 - Launch checklist (gate run, telemetry-free build, clean public root,
   canonical links, reproduced claims, secrets sweep) recorded at
-  `docs/launch-checklist-2026-09-03.md`.
+  `docs/launch-checklists/launch-checklist-2026-09-03.md`.
 
 [Unreleased]: https://github.com/Standard-Pentest/kultivait/compare/v0.5.0...HEAD
 [0.5.0]: https://github.com/Standard-Pentest/kultivait/compare/v0.4.1...v0.5.0

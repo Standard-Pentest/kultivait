@@ -15,6 +15,7 @@ How to set up and use kultivait's features beyond the quickstart in the [top-lev
 - [docs/guides/api-providers.md](guides/api-providers.md) — Direct Anthropic, OpenAI, and OpenRouter tiers, credentials, and prompt caching (for users)
 - [docs/guides/gates-and-escalations.md](guides/gates-and-escalations.md) — `prune`, ambient gates, the compost pile, and escalation briefs (for users)
 - [docs/guides/distillation.md](guides/distillation.md) — The distillation pipeline, shadow serving, and human cutover (for operators)
+- [docs/design-partners.md](design-partners.md) — The design-partner program: privacy invariants, consented outcome labels, and the monthly loop (for design partners)
 
 ---
 
@@ -44,6 +45,11 @@ Locked decisions that define system boundaries, cost models, and routing contrac
 - [docs/adr/0020-energy-estimation.md](adr/0020-energy-estimation.md) — Estimated local-compute watt-hours from a measured coefficient table (for ledger maintainers)
 - [docs/adr/0021-learned-centroids.md](adr/0021-learned-centroids.md) — Offline centroid recalibration with shadow, safety eval, and human cutover (for routing engineers)
 - [docs/adr/0022-planted-fact-eval.md](adr/0022-planted-fact-eval.md) — Deterministic planted-fact scoring of distilled briefs (for evaluation developers)
+- [docs/adr/0023-llamacpp-viable-local-runtime.md](adr/0023-llamacpp-viable-local-runtime.md) — llama.cpp as a local runtime, conditionally approved *(superseded by 0027; for architecture historians)*
+- [docs/adr/0024-the-time-ledger.md](adr/0024-the-time-ledger.md) — Cents-and-minutes cost duality, the 8k length rule, and season-pinned latency yardsticks (for ledger maintainers)
+- [docs/adr/0025-design-partner-consent-and-egress-posture.md](adr/0025-design-partner-consent-and-egress-posture.md) — Pull-only exports, salted repo hashes, test-enforced secret refusal, and ask-once egress (for privacy and policy maintainers)
+- [docs/adr/0026-expansion-decision.md](adr/0026-expansion-decision.md) — Days 91–180 committed to the individual developer product on ollama *(amended by 0027; for roadmap planners)*
+- [docs/adr/0027-remove-llamacpp-runtime.md](adr/0027-remove-llamacpp-runtime.md) — llama.cpp removed; ollama is the only local runtime (for backend and setup maintainers)
 
 ---
 
@@ -64,6 +70,7 @@ Historical design blueprints and empirical findings documenting the implementati
 - [docs/superpowers/specs/2026-09-09-energy-estimation-design.md](superpowers/specs/2026-09-09-energy-estimation-design.md) — Design for local-compute Wh estimation (coefficient table, ledger fields, invariants) (for contributors)
 - [docs/superpowers/specs/2026-09-09-learned-centroids-design.md](superpowers/specs/2026-09-09-learned-centroids-design.md) — Design for offline centroid recalibration from routing history (trust-weighted blend, shadow, cutover) (for contributors)
 - [docs/superpowers/specs/2026-09-10-runtime-consent-design.md](superpowers/specs/2026-09-10-runtime-consent-design.md) — Design for the setup screen's "Choose your runtime" card, so ollama is never started without consent (for TUI developers)
+- [docs/superpowers/specs/2026-12-03-remove-llamacpp-runtime-design.md](superpowers/specs/2026-12-03-remove-llamacpp-runtime-design.md) — Design for the llama.cpp removal: what was deleted, collapsed, and guarded (for contributors)
 
 ---
 
@@ -94,8 +101,11 @@ Verified empirical snapshots validating public documentation claims against runn
 
 Release readiness checklists, verification runs, and the docs curation record.
 
-- [docs/launch-checklist-2026-09-03.md](launch-checklist-2026-09-03.md) — Six-axis launch qualification record for v0.1.0 release (for release managers)
-- [docs/launch-checklist-2026-09-10.md](launch-checklist-2026-09-10.md) — Six-axis launch qualification record for v0.2.0 release (for release managers)
+- [docs/launch-checklists/README.md](launch-checklists/README.md) — Index of every release's checklist: dates, tickets, verdicts, and the seven axes (for release managers)
+- [docs/launch-checklists/launch-checklist-2026-09-17.md](launch-checklists/launch-checklist-2026-09-17.md) — Seven-axis launch qualification record for v0.4.1 release (for release managers)
+- [docs/launch-checklists/launch-checklist-2026-09-13.md](launch-checklists/launch-checklist-2026-09-13.md) — Six-axis launch qualification record for v0.4.0 release (for release managers)
+- [docs/launch-checklists/launch-checklist-2026-09-10.md](launch-checklists/launch-checklist-2026-09-10.md) — Six-axis launch qualification record for v0.2.0 release (for release managers)
+- [docs/launch-checklists/launch-checklist-2026-09-03.md](launch-checklists/launch-checklist-2026-09-03.md) — Six-axis launch qualification record for v0.1.0 release (for release managers)
 - [docs/curation-manifest-2026-09-03.md](curation-manifest-2026-09-03.md) — Dated record of this tree's curation: every file's disposition and the reproduce greps (for maintainers)
 
 ---
