@@ -4,6 +4,41 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Eight defects from a full audit of the repository — what a model is told
+its tools returned, what a rewrite keeps when something else is writing, and
+what a client is told when a provider fails midway.
+
+### Fixed
+
+- The Claude-style endpoint keeps a conversation's tool history. `POST
+  /v1/messages` flattened `tool_use` and `tool_result` blocks down to their
+  text, so a model asked to continue after its own tool call never saw what
+  the tool returned.
+- A label rewrite no longer loses rows. `kultivait label` rewrote the ledger
+  from a snapshot taken before it held the lock, so a dispatch recorded
+  while it read was silently dropped; one lock now spans the read, the
+  change and the write. A half-written last line stops no reader — rows keep
+  their line numbers past it, and a new row starts on a fresh line — and the
+  dashboard's row numbers are the rows a person can find in the file.
+- `kultivait gates install` leaves a `.claude/settings.json` it cannot read
+  — one with a comment, or a trailing comma — untouched, instead of
+  replacing it with a file holding only its own hooks.
+- The first-run setup screen offers models again. It handed its survey an
+  argument the survey did not take, the error was swallowed as a dead
+  runtime, and every checklist said "0 found".
+- A provider that dies after its first token ends the Claude-style stream
+  with its reason as an `error` event. The exception used to escape the
+  relay, and the client got a dead connection with no diagnostic.
+- `kultivait choose` reads past a line of the toll queue it cannot parse.
+  The server rewrites that file as tolls come and go, and a `choose` that
+  caught it half-written died with a `JSONDecodeError`. The rewrite is now
+  swapped in whole or not at all.
+- The toll queue takes one lock across its rewrite and its cleanup, so a
+  write the disk refuses no longer strands a ticket for the tty watcher to
+  offer forever.
+
 ## [0.5.1] - 2026-12-04
 
 A patch release: the per-install salt behind ADR 0025's exit protocol
