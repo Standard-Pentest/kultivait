@@ -24,16 +24,6 @@ _CLI_EFFORT_MAP = {
 }
 
 
-def load_effort_overrides(config: dict | None) -> dict:
-    """Read an optional [effort] table from a parsed configuration dictionary."""
-    if not config or not isinstance(config, dict):
-        return {}
-    effort_table = config.get("effort")
-    if isinstance(effort_table, dict):
-        return dict(effort_table)
-    return {}
-
-
 def resolve_effort(
     complexity: int,
     task_type: str,

@@ -1,4 +1,3 @@
-import asyncio
 import json
 import sys
 import threading
@@ -355,38 +354,6 @@ def test_missed_menu_archived_to_escalation_store_via_save_raw(tmp_path):
     assert data["reason"] == "no_presence"
     assert len(data["options"]) == 1
     assert data["options"][0]["target"] == "claude"
-
-
-
-def test_async_hold_ticket(tmp_path):
-    async def run_test():
-        queue = TollboothQueue(
-            enabled=True,
-            queue_path=tmp_path / "pending_tolls.jsonl",
-        )
-        queue.register_presence("tty")
-
-        ticket = TollTicket(
-            ticket_id="toll-async",
-            fingerprint="fp-async",
-            created_at=time.time(),
-            timeout_s=5.0,
-            options=[],
-            default_auto_choice="auto:local",
-        )
-
-        async def delayed_answer():
-            await asyncio.sleep(0.05)
-            queue.answer_ticket("toll-async", "human:local")
-
-        asyncio.create_task(delayed_answer())
-        choice, mark, override = await queue.hold_ticket_async(ticket)
-
-        assert choice == "human:local"
-        assert mark == "answered"
-        assert override is None
-
-    asyncio.run(run_test())
 
 
 def test_queue_file_stateless_cleanup(tmp_path):

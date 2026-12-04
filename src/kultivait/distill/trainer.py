@@ -50,10 +50,6 @@ BASES: dict[str, BaseSpec] = {
 }
 
 
-class BudgetAborted(RuntimeError):
-    """The final ladder rung could not hold the envelope. ABORT — never swap."""
-
-
 def _is_oom(stderr: str) -> bool:
     markers = ("insufficient memory", "outofmemory", "out of memory", "kIOGPUCommandBufferCallbackErrorOutOfMemory")
     low = stderr.lower()
@@ -92,10 +88,6 @@ class TrainReport:
     budget: dict = field(default_factory=lambda: {"peak_gb": PEAK_BUDGET_GB,
                                                   "minutes_per_epoch": MINUTES_PER_EPOCH})
     error: str = ""
-
-    @property
-    def abort_error(self) -> BudgetAborted:
-        return BudgetAborted(self.error or "training aborted: envelope exceeded")
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))

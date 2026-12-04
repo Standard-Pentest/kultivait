@@ -5,7 +5,6 @@ from dataclasses import FrozenInstanceError
 from kultivait.effort import (
     DEFAULT_EFFORT_OVERRIDES,
     EffortPlan,
-    load_effort_overrides,
     resolve_effort,
 )
 
@@ -206,14 +205,3 @@ def test_overrides_target_takes_precedence_over_default():
 
 def test_default_effort_overrides_is_empty():
     assert DEFAULT_EFFORT_OVERRIDES == {}
-
-
-def test_load_effort_overrides():
-    assert load_effort_overrides(None) == {}
-    assert load_effort_overrides({}) == {}
-    assert load_effort_overrides({"other": 1}) == {}
-    assert load_effort_overrides({"effort": "not a dict"}) == {}
-
-    config = {"effort": {"codex": "deep", "default": "balanced"}}
-    loaded = load_effort_overrides(config)
-    assert loaded == {"codex": "deep", "default": "balanced"}

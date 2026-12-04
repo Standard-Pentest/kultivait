@@ -288,9 +288,6 @@ class DistillSeat:
     def set_model(self, model: str) -> None:
         self.model = model
 
-    def shadow_on(self) -> bool:
-        return self.shadow_mode == "on" and bool(self.shadow_model)
-
 
 def _percentile(values: list, p: float) -> float:
     if not values:
