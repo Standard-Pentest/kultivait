@@ -130,6 +130,19 @@ def test_report_states_the_range_and_the_verdict():
     assert "2026-12-03  1 of 3  over-recorded" in ax.format_report(ub, confirmed=0, series=over)
 
 
+def test_report_lists_the_series_so_the_total_can_be_re_summed():
+    # the design promised "the series and U"; a total nobody can re-add by
+    # hand is not re-derivable. Only the window's days, not the whole log.
+    series = _series(("2026-11-13", 9), ("2026-11-20", 2), ("2026-12-04", 5), ("2027-02-13", 7))
+    ub = ax.upper_bound(series)
+    out = ax.format_report(ub, confirmed=0, series=series)
+    # two tokens: a day and its count, unlike the exclusion rows below them
+    listed = [line for line in out.splitlines()
+              if line.startswith("    20") and len(line.split()) == 2]
+    assert listed == ["    2026-11-20  2", "    2026-12-04  5"]
+    assert sum(int(line.split()[-1]) for line in listed) == ub["raw_downloads"]  # re-derivable
+
+
 def test_main_prints_json_without_touching_the_network(monkeypatch, capsys):
     monkeypatch.setattr(ax, "fetch_series",
                         lambda: _series(("2026-12-03", 4), ("2026-12-04", 5)))
@@ -137,5 +150,6 @@ def test_main_prints_json_without_touching_the_network(monkeypatch, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["window"] == ["2026-11-14", "2027-02-12"]
     assert out["log_through"] == "2026-12-04"
+    assert out["series"] == [["2026-12-03", 4], ["2026-12-04", 5]]
     assert out["raw_downloads"] == 9 and out["excluded"] == 2 and out["upper_bound"] == 7
     assert out["confirmed"] == 1 and out["verdict"] == "failed"  # ceiling under the bar
