@@ -175,13 +175,27 @@ def write_brief(
     stamp = time.strftime("%Y%m%d-%H%M%S")
     existing = sorted(p for p in directory.glob("*.md"))
     seq = len(existing) + 1
-    path = directory / f"{seq:03d}-{from_phase}_to_{to_phase}-{stamp}.md"
+
+    def name(n: int) -> Path:
+        return directory / f"{n:03d}-{from_phase}_to_{to_phase}-{stamp}.md"
+
     header = (
         f"> kultivait ambient gate · {from_phase} → {to_phase} · "
         f"{time.strftime('%Y-%m-%dT%H:%M:%S')} · {tokens_before}→{tokens_after} tok · "
         f"source: {event}\n\n"
     )
-    path.write_text(header + brief)
+    path = name(seq)
+    # gates fire as separate processes, and two can land in one second: the
+    # name is claimed by creating the file, so the second writer takes the
+    # next number instead of the first writer's brief
+    while True:
+        try:
+            with path.open("x") as f:
+                f.write(header + brief)
+            break
+        except FileExistsError:
+            seq += 1
+            path = name(seq)
     manifest = {
         "path": str(path),
         "from": from_phase,
@@ -191,8 +205,9 @@ def write_brief(
         "tokens_after": tokens_after,
     }
     (directory / "latest.json").write_text(json.dumps(manifest, indent=2))
+    # two writers may pick the same stale brief to drop
     for stale in sorted(directory.glob("*.md"))[:-KEEP_BRIEFS]:
-        stale.unlink()
+        stale.unlink(missing_ok=True)
     return path
 
 
