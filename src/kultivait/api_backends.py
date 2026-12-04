@@ -920,12 +920,10 @@ class OpenAIBackend:
         }
         if o_tools:
             body["tools"] = o_tools
-        # cache policy: anthropic-form canonical; OpenRouter translates upstream
-        apply_cache_policy(body,
-                           prefix_tokens=estimate_prefix_tokens(o_tools, system_for_cache(o_msgs)),
-                           session_id=fingerprint,
-                           cache_ttl=self.cache_ttl)
-        if prov_eff:
+        # no cache policy here: OpenAI caches prompts on its own, and neither
+        # Anthropic-form cache_control nor OpenRouter's session_id is one of
+        # its fields (ADR 0018: those ride to OpenRouter, and only OpenRouter)
+        if prov_eff and model_supports_reasoning(model_override or self.model):
             body["reasoning_effort"] = prov_eff
 
         headers = {
@@ -1000,12 +998,10 @@ class OpenAIBackend:
         }
         if o_tools:
             body["tools"] = o_tools
-        # cache policy: anthropic-form canonical; OpenRouter translates upstream
-        apply_cache_policy(body,
-                           prefix_tokens=estimate_prefix_tokens(o_tools, system_for_cache(o_msgs)),
-                           session_id=fingerprint,
-                           cache_ttl=self.cache_ttl)
-        if prov_eff:
+        # no cache policy here: OpenAI caches prompts on its own, and neither
+        # Anthropic-form cache_control nor OpenRouter's session_id is one of
+        # its fields (ADR 0018: those ride to OpenRouter, and only OpenRouter)
+        if prov_eff and model_supports_reasoning(model_override or self.model):
             body["reasoning_effort"] = prov_eff
 
         headers = {

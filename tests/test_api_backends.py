@@ -298,6 +298,7 @@ def test_openai_complete_and_stream_with_tools():
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     backend = OpenAIBackend(
+        model="gpt-5.6-sol",  # a reasoning model: reasoning_effort is one of its fields
         api_key="sk-oai-test",
         client=client,
         price_in=2.5,
