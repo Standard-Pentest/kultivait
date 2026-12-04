@@ -58,7 +58,7 @@ Request flow through `src/kultivait/`, in call order:
 
 ### Issue tracker
 
-Issues live on GitHub Issues at Standard-Pentest/kultivait, driven by the `gh` CLI from inside the clone (this clone's `origin` is a fork with issues disabled). See `docs/agents/issue-tracker.md`.
+Issues live on GitHub Issues at Standard-Pentest/kultivait, driven by the `gh` CLI from inside the clone (this clone's `origin` is that repository; the HinchK fork, with issues disabled, is the remote named `fork`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

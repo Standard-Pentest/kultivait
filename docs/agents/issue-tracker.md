@@ -2,7 +2,7 @@
 
 Issues and specs for this repo live as GitHub issues on **Standard-Pentest/kultivait**. Use the `gh` CLI for all operations.
 
-> This clone has two remotes: `origin` (HinchK/kultivait, a fork with issues disabled) and `upstream` (Standard-Pentest/kultivait, issues enabled). `gh` resolves to `upstream` from inside the clone; when in doubt or outside the repo root, pass `-R Standard-Pentest/kultivait` explicitly.
+> This clone has two remotes: `origin` (Standard-Pentest/kultivait, issues enabled) and `fork` (HinchK/kultivait, a fork with issues disabled). `gh` resolves to `origin` from inside the clone; when in doubt or outside the repo root, pass `-R Standard-Pentest/kultivait` explicitly.
 
 ## Conventions
 
