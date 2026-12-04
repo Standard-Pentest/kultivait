@@ -29,3 +29,5 @@ experiments/verdict_eval/
 
 .claude/settings.json
 .kultivait/
+/.agents
+/.zcode
