@@ -1,8 +1,8 @@
 """Presentation-only helpers for `kultivait init`. A shared Rich console, a
-print-shaped log(), a styled yes/no ask() with bootstrap.ask's contract, and
-render_survey() for the post-scan summary table. No side effects beyond
-writing to the console; Rich degrades to plain text on non-tty streams, so
-every caller stays testable via capsys/capture."""
+print-shaped log() that absorbs flush=True from subprocess progress seams, a
+styled yes/no ask(), and render_survey() for the post-scan summary table. No
+side effects beyond writing to the console; Rich degrades to plain text on
+non-tty streams, so every caller stays testable via capsys/capture."""
 
 from rich.console import Console, RenderableType
 from rich.panel import Panel
@@ -14,15 +14,14 @@ console = Console()
 
 
 def log(*args, **kwargs) -> None:
-    """Drop-in default for bootstrap's `log=print` seams. rich.Console.print
-    has no `flush` kwarg (it auto-flushes), so absorb it — bootstrap's
-    progress line passes flush=True."""
+    """Drop-in print seam for callers that pass flush=True (subprocess
+    progress lines). rich.Console.print auto-flushes, so absorb the kwarg."""
     kwargs.pop("flush", None)
     console.print(*args, **kwargs)
 
 
 def ask(prompt: str, input_fn=input) -> bool:
-    """[Y/n] confirm, default yes — same contract as bootstrap.ask, styled.
+    """[Y/n] confirm, default yes, styled.
 
     The styled question is painted via the console; input_fn then reads with
     an empty prompt so the text isn't echoed twice in a real terminal."""
@@ -32,7 +31,6 @@ def ask(prompt: str, input_fn=input) -> bool:
 
 _KIND_STYLE = {
     "ollama": ("local, free", "green"),
-    "llamacpp": ("local, free", "green"),
     "cli": ("cloud, billed", "yellow"),
     "virtual": ("no backend — escalation briefs instead", "red"),
 }
@@ -58,12 +56,7 @@ def render_survey(
             serves = tier.model or "—"
         table.add_row(tier.role, serves, f"[{color}]{note}[/{color}]")
 
-    embed_hint = (
-        "download a nomic-embed GGUF"
-        if runtime == "llamacpp"
-        else "run: ollama pull nomic-embed-text"
-    )
-    embed = config.embed_model or f"[red]MISSING[/red] — {embed_hint}"
+    embed = config.embed_model or "[red]MISSING[/red] — run: ollama pull nomic-embed-text"
     distill = config.distill_model or "[red]MISSING[/red] — pull any 8B+ model"
     header = (
         f"[bold]local runtime[/bold]  {runtime} ({base_url})\n"

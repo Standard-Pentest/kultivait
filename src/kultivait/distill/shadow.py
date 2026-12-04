@@ -280,8 +280,8 @@ class DistillSeat:
     @classmethod
     def from_config(cls, config) -> "DistillSeat":
         d = config.distill
-        # #211: an unset seat follows the runtime-native distill_model —
-        # never a hardcoded ollama tag that 404s on a llamacpp runtime
+        # #211: an unset seat follows the surveyed distill_model — never a
+        # hardcoded tag that 404s against the models actually installed
         model = d.model or getattr(config, "distill_model", "") or ""
         return cls(model, d.shadow_model, d.shadow_mode, d.shadow_sample_rate)
 

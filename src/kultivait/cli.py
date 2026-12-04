@@ -1,9 +1,8 @@
 """kultivait CLI: serve the proxy, inspect the harvest, dry-run a route.
 
-Configuration is detected live from the machine (installed local models —
-ollama or llama.cpp — and available CLIs) unless ~/.kultivait/config.toml
-exists — `kultivait init` writes that file so the decisions are visible and
-editable.
+Configuration is detected live from the machine (installed local ollama
+models and available CLIs) unless ~/.kultivait/config.toml exists —
+`kultivait init` writes that file so the decisions are visible and editable.
 """
 
 import argparse
@@ -21,11 +20,11 @@ import httpx
 import numpy as np
 
 from kultivait.api_backends import AnthropicBackend, OpenAIBackend, OpenRouterBackend
-from kultivait.backends import CLIBackend, LlamaCppBackend, OllamaBackend
+from kultivait.backends import CLIBackend, OllamaBackend
 from kultivait.credentials import resolve_provider_key
 from kultivait.config import (
     KNOWN_CLIS,
-    RUNTIME_URLS,
+    OLLAMA_URL,
     Config,
     detect,
     load_config,
@@ -42,12 +41,9 @@ from kultivait.ledger import Ledger
 from kultivait.router import Router
 from kultivait.seeds import ROLE_SEEDS
 
-import kultivait.bootstrap as bootstrap
 import kultivait.hardware as hardware
 from kultivait import keys, onboarding, setup_screen, tui
 
-OLLAMA_URL = RUNTIME_URLS["ollama"]
-LLAMACPP_URL = os.environ.get("KULTIVAIT_LLAMACPP_URL", RUNTIME_URLS["llamacpp"])
 KULTIVAIT_HOME = Path.home() / ".kultivait"
 CONFIG_PATH = KULTIVAIT_HOME / "config.toml"
 LEDGER_PATH = KULTIVAIT_HOME / "ledger.jsonl"
@@ -66,80 +62,6 @@ def _survey_ollama() -> "tuple[list[str], dict[str, int]]":
     return [m["name"] for m in models], {m["name"]: m.get("size", 0) for m in models}
 
 
-def match_gguf_sizes(names: "list[str]", files: "dict[str, int]") -> "dict[str, int]":
-    """Router model ids and cache filenames drift (path prefixes flattened to
-    underscores, :quant suffixes, case varies): match when every token of the
-    id appears in the filename. Unmatched names are omitted — _param_billions
-    still reads a parameter count from the name itself."""
-    import re
-
-    def tokens(s: str) -> set:
-        return set(re.split(r"[/:_.\-]+", s.lower())) - {""}
-
-    sizes: dict[str, int] = {}
-    for name in names:
-        n = tokens(name)
-        for fname, size in files.items():
-            if n <= tokens(fname):
-                sizes[name] = size
-                break
-    return sizes
-
-
-def _local_llamacpp_models(
-    entries: "list[dict]", cache_files: "dict[str, int]"
-) -> "tuple[list[str], dict[str, int]]":
-    """Filter a router /v1/models listing to models actually on disk.
-
-    Router listings include downloadable HF suggestions; picking a tier that
-    isn't downloaded would trigger a surprise multi-GB fetch on first route.
-    On-disk models carry `--model <path>` in status.args (stat that path);
-    --hf-repo entries count only if a matching GGUF is already cached.
-    """
-    names: list[str] = []
-    sizes: dict[str, int] = {}
-    for m in entries:
-        args = m.get("status", {}).get("args", [])
-        path = Path(args[args.index("--model") + 1]) if "--model" in args else None
-        if path and path.exists():
-            names.append(m["id"])
-            sizes[m["id"]] = path.stat().st_size
-        elif "--hf-repo" in args:
-            matched = match_gguf_sizes([m["id"]], cache_files)
-            if m["id"] in matched:
-                names.append(m["id"])
-                sizes[m["id"]] = matched[m["id"]]
-    return names, sizes
-
-
-def _gguf_dirs() -> "list[Path]":
-    """Where llama-server caches GGUF files, most specific override first."""
-    override = os.environ.get("KULTIVAIT_LLAMACPP_MODELS_DIR") or os.environ.get(
-        "LLAMA_CACHE"
-    )
-    if override:
-        return [Path(override)]
-    return [
-        Path.home() / "Library" / "Caches" / "llama.cpp",  # macOS default
-        Path.home() / ".cache" / "llama.cpp",
-    ]
-
-
-def _survey_llamacpp() -> "tuple[list[str], dict[str, int]]":
-    """Names from the router's /v1/models (the authoritative request ids);
-    sizes by stat-ing GGUF files on disk, because /v1/models reports full
-    metadata only for currently-loaded models."""
-    r = httpx.get(f"{LLAMACPP_URL}/v1/models", timeout=10)
-    r.raise_for_status()
-    entries = r.json().get("data", [])
-    files: dict[str, int] = {}
-    for d in _gguf_dirs():
-        if d.expanduser().is_dir():
-            for f in d.expanduser().rglob("*.gguf"):
-                files[f.name] = f.stat().st_size
-    return _local_llamacpp_models(entries, files)
-
-
 def _reachable(url: str) -> bool:
     try:
         return httpx.get(url, timeout=2).status_code == 200
@@ -148,22 +70,11 @@ def _reachable(url: str) -> bool:
 
 
 def _running_runtime() -> "str | None":
-    """Which local server actually answers right now, if any."""
+    """Which local server actually answers right now, if any. ADR 0027:
+    ollama is the only local runtime, so this is a single probe."""
     if _reachable(f"{OLLAMA_URL}/api/tags"):
         return "ollama"
-    if _reachable(f"{LLAMACPP_URL}/v1/models"):
-        return "llamacpp"
     return None
-
-
-def _detect_runtime() -> str:
-    """Prefer whichever local server is actually running; if both, ollama
-    (the eval-proven setup). KULTIVAIT_RUNTIME overrides."""
-    return os.environ.get("KULTIVAIT_RUNTIME") or _running_runtime() or "ollama"
-
-
-def _survey_local(runtime: str) -> "tuple[list[str], dict[str, int]]":
-    return _survey_llamacpp() if runtime == "llamacpp" else _survey_ollama()
 
 
 def _available_clis() -> "list[str]":
@@ -174,9 +85,8 @@ def get_config() -> Config:
     if CONFIG_PATH.exists():
         config = load_config(CONFIG_PATH)
     else:
-        runtime = _detect_runtime()
-        models, sizes = _survey_local(runtime)
-        config = detect(models, _available_clis(), sizes=sizes, runtime=runtime)
+        models, sizes = _survey_ollama()
+        config = detect(models, _available_clis(), sizes=sizes)
     # env overrides win, always
     distill = os.environ.get("KULTIVAIT_DISTILL_MODEL")
     num_ctx = os.environ.get("KULTIVAIT_NUM_CTX")
@@ -193,29 +103,13 @@ def get_config() -> Config:
 
 def _require_embed_model(config: Config) -> str:
     if not config.embed_model:
-        if config.runtime == "llamacpp":
-            hint = (
-                "Download a nomic-embed-text GGUF into your llama.cpp models dir\n"
-                "and mark it `embedding = 1` in a --models-preset INI\n"
-                "(see README: Using with llama.cpp), then retry."
-            )
-        else:
-            hint = "Pull one (274 MB), then retry:\n\n    ollama pull nomic-embed-text"
+        hint = "Pull one (274 MB), then retry:\n\n    ollama pull nomic-embed-text"
         sys.exit(f"kultivait needs a local embedding model to weigh prompts.\n{hint}\n")
     return config.embed_model
 
 
 def _embed_batch(config: Config, texts: "list[str]") -> np.ndarray:
     try:
-        if config.runtime == "llamacpp":
-            r = httpx.post(
-                f"{config.embed_url()}/v1/embeddings",
-                json={"model": config.embed_model, "input": texts},
-                timeout=120,
-            )
-            r.raise_for_status()
-            data = sorted(r.json()["data"], key=lambda d: d["index"])
-            return np.array([d["embedding"] for d in data])
         r = httpx.post(
             f"{config.embed_url()}/api/embed",
             json={"model": config.embed_model, "input": texts},
@@ -224,24 +118,12 @@ def _embed_batch(config: Config, texts: "list[str]") -> np.ndarray:
         r.raise_for_status()
         return np.array(r.json()["embeddings"])
     except (httpx.ConnectError, httpx.ConnectTimeout):
-        other = _running_runtime()
-        other_hint = ""
-        if other and other != config.runtime:
-            other_hint = f"\nNote: {other} is currently running. Re-run 'kultivait init' to switch to it."
-        if config.runtime == "llamacpp":
-            hint = (
-                f"Cannot connect to llama-server at {config.embed_url()}.\n"
-                "Start it with:\n"
-                "    ~/.kultivait/start-llamacpp.sh\n"
-                f"or re-run 'kultivait init' to configure a running runtime.{other_hint}"
-            )
-        else:
-            hint = (
-                f"Cannot connect to ollama at {config.embed_url()}.\n"
-                "Start it with:\n"
-                "    ollama serve\n"
-                f"or re-run 'kultivait init' to configure a running runtime.{other_hint}"
-            )
+        hint = (
+            f"Cannot connect to ollama at {config.embed_url()}.\n"
+            "Start it with:\n"
+            "    ollama serve\n"
+            "or re-run 'kultivait init' to configure a running runtime."
+        )
         sys.exit(f"kultivait cannot connect to {config.runtime}.\n{hint}\n")
 
 
@@ -291,8 +173,6 @@ def build_backends(config: Config) -> dict:
             backends[tier.name] = OllamaBackend(
                 tier.model, config.chat_base_url, num_ctx=config.num_ctx
             )
-        elif tier.kind == "llamacpp":
-            backends[tier.name] = LlamaCppBackend(tier.model, config.chat_base_url)
         elif tier.kind == "cli":
             backends[tier.name] = CLIBackend(
                 tier.command, price_in=tier.price_in, price_out=tier.price_out
@@ -332,25 +212,17 @@ def _distill_generate_for(config: Config):
 
     def generate(prompt: str) -> str:
         messages = [{"role": "user", "content": prompt}]
-        if config.runtime == "llamacpp":
-            payload = {"model": config.distill_model, "messages": messages, "stream": False}
-            r = httpx.post(
-                f"{config.chat_base_url}/v1/chat/completions", json=payload, timeout=600
-            )
-            r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"] or ""
-        else:
-            payload = {
-                "model": config.distill_model,
-                "messages": messages,
-                "stream": False,
-                "options": {"num_ctx": config.num_ctx},
-            }
-            if (config.distill_model or "").startswith("qwen3"):
-                payload["think"] = False
-            r = httpx.post(f"{config.chat_base_url}/api/chat", json=payload, timeout=600)
-            r.raise_for_status()
-            text = r.json()["message"]["content"]
+        payload = {
+            "model": config.distill_model,
+            "messages": messages,
+            "stream": False,
+            "options": {"num_ctx": config.num_ctx},
+        }
+        if (config.distill_model or "").startswith("qwen3"):
+            payload["think"] = False
+        r = httpx.post(f"{config.chat_base_url}/api/chat", json=payload, timeout=600)
+        r.raise_for_status()
+        text = r.json()["message"]["content"]
         return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
 
     return generate
@@ -366,29 +238,28 @@ def _stdin_is_tty() -> bool:
 
 
 def _run_setup_screen(first_run: bool) -> "setup_screen.setup_state.SetupOutcome":
-    """The magnitude-parity setup screen: preparation checklist -> garden
-    chooser -> download -> serve. RealDriver is wired with this module's
-    probes; the screen owns every consent (Enter, Esc, the sudo card)."""
+    """The magnitude-parity setup screen: preparation checklist -> consent
+    card -> chooser. RealDriver is wired with this module's probes; the
+    screen owns every consent (Enter, Esc)."""
     driver = setup_screen.RealDriver(
         scan=hardware.scan,
-        plan=hardware.plan,
         probe=_running_runtime,
-        survey=_survey_local,
+        survey=_survey_ollama,
         clis=_available_clis,
     )
     with keys.KeyReader() as reader:
         return setup_screen.run_setup(driver=driver, keys=reader, first_run=first_run)
 
 
-def _survey_and_save(runtime: str) -> None:
+def _survey_and_save() -> None:
     try:
-        models, sizes = _survey_local(runtime)
+        models, sizes = _survey_ollama()
     except httpx.HTTPError:
         models, sizes = [], {}  # bare machine: virtual-tier config, not a traceback
     clis = _available_clis()
-    config = detect(models, clis, sizes=sizes, runtime=runtime)
+    config = detect(models, clis, sizes=sizes)
     tui.console.print(
-        tui.render_survey(runtime, config.chat_base_url, models, clis, config)
+        tui.render_survey("ollama", config.chat_base_url, models, clis, config)
     )
     save_config(config, CONFIG_PATH)
     tui.console.print(f"\n[green]✓[/green] wrote {CONFIG_PATH}")
@@ -396,12 +267,11 @@ def _survey_and_save(runtime: str) -> None:
 
 
 def cmd_init(args: argparse.Namespace) -> None:
-    forced = os.environ.get("KULTIVAIT_RUNTIME")
     first_run = not onboarding.is_complete()
     if not args.no_setup and _stdin_is_tty() and (args.setup or first_run):
         outcome = _run_setup_screen(first_run=first_run)
         if outcome.exit != "closed":
-            _survey_and_save(outcome.runtime or forced or _detect_runtime())
+            _survey_and_save()
             if first_run:
                 onboarding.complete(skipped=outcome.exit == "skipped")
                 if outcome.exit == "skipped":
@@ -409,7 +279,7 @@ def cmd_init(args: argparse.Namespace) -> None:
                         "re-run [bold]kultivait init[/bold] anytime to grow a local garden"
                     )
         return
-    _survey_and_save(forced or _detect_runtime())
+    _survey_and_save()
 
 
 def _render_route_menu(ticket: "Any") -> str:
@@ -675,7 +545,6 @@ def cmd_serve(args: argparse.Namespace) -> None:
     try:
         preprocess_generate = _default_preprocess_generate_for(
             chat_base_url=config.chat_base_url,
-            runtime=config.runtime,
             model=config.distill_model,
             num_ctx=config.num_ctx,
         )
@@ -1614,7 +1483,6 @@ def cmd_shadow_probe(args: argparse.Namespace) -> None:
     try:
         generate = _default_preprocess_generate_for(
             chat_base_url=config.chat_base_url,
-            runtime=config.runtime,
             model=config.distill_model,
             num_ctx=config.num_ctx,
         )
@@ -1693,7 +1561,6 @@ def cmd_distill_eval(args: argparse.Namespace) -> None:
     try:
         generate = _default_preprocess_generate_for(
             chat_base_url=config.chat_base_url,
-            runtime=config.runtime,
             model=config.distill_model,
             num_ctx=config.num_ctx,
         )

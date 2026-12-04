@@ -71,46 +71,30 @@ def test_distill_section_defaults_when_absent(tmp_path: Path):
 
 
 def test_written_seat_follows_runtime_native_distill_model(tmp_path: Path):
-    # a fresh llamacpp config must never carry an ollama-tag seat name
+    # a fresh config must never carry a hardcoded seat tag
     cfg = Config(
-        tiers=[TierSpec(name="Qwen3-14B-Q4_K_M", role="reasoning", kind="llamacpp",
-                        model="Qwen3-14B-Q4_K_M")],
-        runtime="llamacpp",
-        chat_base_url="http://localhost:8080",
-        distill_model="Qwen3-14B-Q4_K_M",
+        tiers=[TierSpec(name="qwen3:14b", role="reasoning", kind="ollama",
+                        model="qwen3:14b")],
+        runtime="ollama",
+        chat_base_url="http://localhost:11434",
+        distill_model="qwen3:14b",
     )
     p = tmp_path / "config.toml"
     save_config(cfg, p)
     loaded = load_config(p)
-    assert loaded.distill.model == "Qwen3-14B-Q4_K_M"
-    assert ":" not in loaded.distill.model  # resolvable on the active runtime
-
-
-def test_pivot_repair_resolves_ollama_tag_seat_on_llamacpp(tmp_path: Path):
-    # the old writer hardcoded [distill] model = "qwen3.5:4b"; after a pivot
-    # to llamacpp that name 404s on every contested prompt (#211)
-    p = tmp_path / "config.toml"
-    p.write_text(
-        'runtime = "llamacpp"\n'
-        'chat_base_url = "http://localhost:8080"\n'
-        'distill_model = "Qwen3-14B-Q4_K_M"\n'
-        "[distill]\n"
-        'model = "qwen3.5:4b"\n'
-    )
-    loaded = load_config(p)
-    assert loaded.distill.model == ""  # stale tag dropped, follows distill_model
+    assert loaded.distill.model == "qwen3:14b"  # the effective seat on disk
 
 
 def test_distill_seat_resolves_unset_model_to_distill_model():
     from kultivait.distill.shadow import DistillSeat
 
     cfg = Config(
-        tiers=[TierSpec(name="m", role="simple", kind="llamacpp", model="m")],
-        runtime="llamacpp",
-        distill_model="Qwen3-4B-Q4_K_M",
+        tiers=[TierSpec(name="m", role="simple", kind="ollama", model="m")],
+        runtime="ollama",
+        distill_model="qwen3:4b",
     )
     seat = DistillSeat.from_config(cfg)
-    assert seat.model == "Qwen3-4B-Q4_K_M"  # runtime-native, never 404s
+    assert seat.model == "qwen3:4b"  # surveyed model, never 404s
 
 
 def test_explicit_seat_override_survives_on_matching_runtime(tmp_path: Path):

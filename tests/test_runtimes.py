@@ -1,5 +1,5 @@
-"""runtimes: lifecycle for ollama and llama-server with hard mutual
-exclusion — every process/network/brew access injected, nothing real."""
+"""runtimes: ollama lifecycle with verified stop — every process/network/
+brew access injected, nothing real."""
 
 import httpx
 
@@ -111,14 +111,3 @@ def test_stop_ollama_refuses_to_die_fails():
     )
     assert status == "failed"
 
-
-def test_stop_llama_pkills_and_verifies():
-    http = FakeHTTP(up=(runtimes.LLAMA_URL,))
-    cmds = []
-
-    def die(seconds):
-        http.up.clear()
-
-    status = runtimes.stop_llama(run_cmd=cmds.append, http_get=http, sleep=die)
-    assert status == "down"
-    assert ["pkill", "-x", "llama-server"] in cmds

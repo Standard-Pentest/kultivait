@@ -15,11 +15,9 @@ from pathlib import Path
 
 ROLES = ["simple", "reasoning", "docs", "architect"]  # capability order
 
-# Local runtimes and their default server addresses.
-RUNTIME_URLS = {
-    "ollama": "http://localhost:11434",
-    "llamacpp": "http://localhost:8080",
-}
+# The local runtime and its default server address (ADR 0027: ollama is the
+# only local serving engine).
+OLLAMA_URL = "http://localhost:11434"
 
 # Known embedding models (never generation candidates), preferred first.
 EMBED_MODELS = ["nomic-embed-text", "bge-m3", "all-minilm", "mxbai-embed"]
@@ -107,7 +105,7 @@ PROVIDER_DEFAULTS: dict[str, ProviderDefaults] = {
 class TierSpec:
     name: str
     role: str
-    kind: str  # "ollama" | "llamacpp" | "cli" | "virtual" | "api"
+    kind: str  # "ollama" | "cli" | "virtual" | "api"
     model: "str | None" = None
     command: "list[str] | None" = None
     price_in: float = 0.0
@@ -120,8 +118,8 @@ class DistillConfig:
     model, resolved per-call so a config edit swaps models with no restart.
 
     An empty `model` means "follow `distill_model`" — the runtime-native name
-    `detect()` surveyed (#211: a hardcoded ollama tag as the default left the
-    preprocessor permanently unresolvable on llamacpp pivots)."""
+    `detect()` surveyed (#211: a hardcoded tag as the default left the
+    preprocessor permanently unresolvable)."""
 
     model: str = ""
     shadow_model: str = ""  # gate-passing distillate name; empty = none
@@ -136,11 +134,8 @@ class Config:
     distill_model: "str | None" = None
     num_ctx: int = 32768
     port: int = 4114
-    runtime: str = "ollama"  # "ollama" | "llamacpp"
-    chat_base_url: str = RUNTIME_URLS["ollama"]
-    # llama.cpp may need a dedicated embedding server (its --embedding flag
-    # is server-wide); empty means "same server as chat".
-    embed_base_url: str = ""
+    runtime: str = "ollama"  # the only valid value (ADR 0027)
+    chat_base_url: str = OLLAMA_URL
     preprocess_timeout_s: float = 15.0
     toll_timeout_s: float = 60.0
     toll_enabled: bool = True
@@ -153,7 +148,7 @@ class Config:
         return [t.name for t in self.tiers]
 
     def embed_url(self) -> str:
-        return self.embed_base_url or self.chat_base_url
+        return self.chat_base_url
 
 
 SIMPLE_TIER_FLOOR_B = 4.0  # below ~4B, "simple" work stops being reliable
@@ -181,8 +176,11 @@ def detect(
     sizes: "dict[str, int] | None" = None,
     runtime: str = "ollama",
 ) -> Config:
-    """`ollama_models` is any local model listing — ollama tags or GGUF
-    names/ids from a llama-server router; the sizing rules are identical."""
+    """`ollama_models` is the local ollama model listing (`ollama list` tags)."""
+    if runtime != "ollama":
+        raise ValueError(
+            f"runtime must be 'ollama' (llama.cpp support was removed in 0.5.0), got {runtime!r}"
+        )
     sizes = sizes or {}
     embeds = [m for m in ollama_models if _is_embedding(m)]
     billions = {
@@ -235,7 +233,7 @@ def detect(
         embed_model=embed_model,
         distill_model=general[-1] if general else None,
         runtime=runtime,
-        chat_base_url=RUNTIME_URLS.get(runtime, RUNTIME_URLS["ollama"]),
+        chat_base_url=OLLAMA_URL,
     )
 
 
@@ -244,7 +242,6 @@ def save_config(config: Config, path: Path) -> None:
         "# kultivait configuration — regenerate anytime with: kultivait init",
         f"runtime = {_toml_str(config.runtime)}",
         f"chat_base_url = {_toml_str(config.chat_base_url)}",
-        f"embed_base_url = {_toml_str(config.embed_base_url)}",
         f"embed_model = {_toml_str(config.embed_model)}",
         f"distill_model = {_toml_str(config.distill_model)}",
         f"num_ctx = {config.num_ctx}",
@@ -284,6 +281,25 @@ def _toml_str(value: "str | None") -> str:
 
 def load_config(path: Path) -> Config:
     data = tomllib.loads(Path(path).read_text())
+    # ADR 0027 migration guard: configs written by <=0.4.1 may carry
+    # llama.cpp surfaces this build no longer serves. Fail with the fix,
+    # never a confusing downstream crash.
+    stale = []
+    if (data.get("runtime") or "ollama") == "llamacpp":
+        stale.append('runtime = "llamacpp"')
+    if data.get("embed_base_url"):
+        stale.append("embed_base_url")
+    stale += [
+        f'tiers[i].kind = "llamacpp" (tier {t["name"]})'
+        for t in data.get("tiers", [])
+        if t.get("kind") == "llamacpp"
+    ]
+    if stale:
+        raise ValueError(
+            "llama.cpp support was removed in kultivait 0.5.0 (ADR 0027); "
+            "this config still references it: " + ", ".join(stale) + ". "
+            "Run `kultivait init` to regenerate the config for ollama."
+        )
     tiers = []
     for t in data.get("tiers", []):
         kind = t["kind"]
@@ -316,11 +332,6 @@ def load_config(path: Path) -> Config:
     runtime = data.get("runtime") or "ollama"
     distill_model = data.get("distill_model") or None
     seat_model = dd.get("model") or ""
-    # #211 pivot repair: an ollama-tag seat (the old writer's hardcoded
-    # default) is unresolvable on a llamacpp runtime — resolve it to the
-    # runtime-native distill_model instead of serving guaranteed 404s
-    if runtime == "llamacpp" and ":" in seat_model and distill_model:
-        seat_model = ""
     return Config(
         tiers=tiers,
         embed_model=data.get("embed_model") or None,
@@ -328,8 +339,7 @@ def load_config(path: Path) -> Config:
         num_ctx=data.get("num_ctx", 32768),
         port=data.get("port", 4114),
         runtime=runtime,
-        chat_base_url=data.get("chat_base_url") or RUNTIME_URLS["ollama"],
-        embed_base_url=data.get("embed_base_url") or "",
+        chat_base_url=data.get("chat_base_url") or OLLAMA_URL,
         preprocess_timeout_s=float(data.get("preprocess_timeout_s", 15.0)),
         length_rule_max_tokens=int(data.get("length_rule_max_tokens", 8192)),
         distill=DistillConfig(

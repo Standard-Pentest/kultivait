@@ -1,6 +1,6 @@
 """tui: presentation-only helpers. render_survey builds a table; ask keeps
-bootstrap.ask's default-yes contract. No real console output asserted —
-Rich rendering is captured to plain text."""
+its default-yes contract. No real console output asserted — Rich rendering
+is captured to plain text."""
 
 from kultivait import tui
 from kultivait.config import Config, TierSpec
@@ -9,11 +9,11 @@ from kultivait.config import Config, TierSpec
 def _config() -> Config:
     return Config(
         tiers=[
-            TierSpec(name="simple", role="simple", kind="llamacpp", model="qwen3-4b"),
+            TierSpec(name="simple", role="simple", kind="ollama", model="qwen3:4b"),
             TierSpec(name="architect", role="architect", kind="cli", command=["claude", "-p"]),
             TierSpec(name="docs", role="docs", kind="virtual"),
         ],
-        chat_base_url="http://localhost:8080",
+        chat_base_url="http://localhost:11434",
         embed_model="nomic-embed-text",
         distill_model="qwen3-14b",
     )
@@ -26,10 +26,10 @@ def _plain(renderable) -> str:
 
 
 def test_render_survey_lists_every_role_and_backend():
-    out = _plain(tui.render_survey("llamacpp", "http://localhost:8080",
-                                   ["qwen3-4b"], ["claude"], _config()))
+    out = _plain(tui.render_survey("ollama", "http://localhost:11434",
+                                   ["qwen3:4b"], ["claude"], _config()))
     assert "simple" in out
-    assert "qwen3-4b" in out          # local model served
+    assert "qwen3:4b" in out          # local model served
     assert "claude" in out            # cli-served role
     assert "escalation" in out.lower()  # virtual tier note
 
@@ -37,14 +37,14 @@ def test_render_survey_lists_every_role_and_backend():
 def test_render_survey_shows_missing_embed_and_distiller():
     cfg = Config(
         tiers=_config().tiers,
-        chat_base_url="http://localhost:8080",
+        chat_base_url="http://localhost:11434",
         embed_model=None,
         distill_model=None,
     )
-    out = _plain(tui.render_survey("llamacpp", "http://localhost:8080",
+    out = _plain(tui.render_survey("ollama", "http://localhost:11434",
                                    [], [], cfg))
     assert "MISSING" in out
-    assert "download a nomic-embed GGUF" in out   # llamacpp embed hint
+    assert "ollama pull nomic-embed-text" in out   # embed hint
     assert "pull any 8B+ model" in out            # distiller hint
 
 

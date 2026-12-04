@@ -1217,13 +1217,13 @@ def _sse_content(resp) -> str:
 
 
 def _overflow_backend(name="llama3.1:8b", local=True):
-    """llama-server with a 16K ctx: the HTTP call 400s when the stream
-    generator is first consumed — generator laziness is the failure mode
-    under test (a prompt bigger than the context kills the SSE relay)."""
+    """A provider with a fixed context window: the HTTP call 400s when
+    the stream generator is first consumed — generator laziness is the
+    failure mode under test (an oversized prompt kills the SSE relay)."""
     import httpx
 
     def _overflow_error():
-        req = httpx.Request("POST", "http://localhost:8080/v1/chat/completions")
+        req = httpx.Request("POST", "http://provider.invalid/v1/chat/completions")
         resp = httpx.Response(
             400, request=req,
             json={"error": {"message": "request (20362 tokens) exceeds the available context size (16384 tokens)"}},
@@ -1329,7 +1329,7 @@ def test_stream_provider_error_without_fallback_ends_cleanly(tmp_path):
     )
     assert resp.status_code == 200
     assert resp.text.endswith("data: [DONE]\n\n")
-    assert "exceeds the available context size" in resp.text  # llama-server's own reason, surfaced
+    assert "exceeds the available context size" in resp.text  # the provider's own reason, surfaced
 
 
 def test_nonstream_provider_error_returns_error_json(tmp_path):

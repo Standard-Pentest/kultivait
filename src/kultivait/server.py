@@ -107,7 +107,6 @@ def _apply_rewrite(messages: list[dict], rewrite: str) -> list[dict]:
 
 def _default_preprocess_generate_for(
     chat_base_url: str = "http://localhost:11434",
-    runtime: str = "ollama",
     model: str | None = None,
     num_ctx: int = 32768,
 ):
@@ -125,23 +124,17 @@ def _default_preprocess_generate_for(
             {"role": "user", "content": prompt},
         ]
         t0 = time.monotonic()
-        if runtime == "llamacpp":
-            payload = {"model": actual_model, "messages": messages, "stream": False}
-            r = httpx.post(f"{chat_base_url}/v1/chat/completions", json=payload, timeout=600)
-            r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"] or ""
-        else:
-            payload = {
-                "model": actual_model,
-                "messages": messages,
-                "stream": False,
-                "options": {"num_ctx": num_ctx, "temperature": 0.2, "num_predict": 1000},  # G3: 700 truncated contract JSON
-            }
-            if actual_model.startswith("qwen3"):
-                payload["think"] = False
-            r = httpx.post(f"{chat_base_url}/api/chat", json=payload, timeout=600)
-            r.raise_for_status()
-            text = r.json()["message"]["content"]
+        payload = {
+            "model": actual_model,
+            "messages": messages,
+            "stream": False,
+            "options": {"num_ctx": num_ctx, "temperature": 0.2, "num_predict": 1000},  # G3: 700 truncated contract JSON
+        }
+        if actual_model.startswith("qwen3"):
+            payload["think"] = False
+        r = httpx.post(f"{chat_base_url}/api/chat", json=payload, timeout=600)
+        r.raise_for_status()
+        text = r.json()["message"]["content"]
         clean_text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
         clean_text = re.sub(r"<\|.*?\|>", "", clean_text).strip()  # G3: strip leaked special tokens (<|im_end|> etc.)
         return clean_text, time.monotonic() - t0

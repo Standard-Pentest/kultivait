@@ -1,9 +1,9 @@
-"""Runtime lifecycle: ollama and llama-server start/stop with verification.
+"""Runtime lifecycle: ollama start/stop with verification.
 
-The setup screen hands the machine from one runtime to the other, but they
-must never both serve at once — every stop verifies the port actually went
-quiet, and callers gate any start on the other runtime being down. All
-process, brew, and network access is injected (the bootstrap.py pattern)."""
+Every stop verifies the port actually went quiet, and callers gate any
+start on consent (ADR 0027: ollama is the only local runtime; the old
+llama-server handoff protocol died with it). All process, brew, and
+network access is injected — every knob is a parameter."""
 
 import shutil
 import subprocess
@@ -11,10 +11,7 @@ import time
 
 import httpx
 
-from kultivait.config import RUNTIME_URLS
-
-OLLAMA_URL = RUNTIME_URLS["ollama"]
-LLAMA_URL = RUNTIME_URLS["llamacpp"]
+from kultivait.config import OLLAMA_URL
 
 
 def _up(url: str, http_get) -> bool:
@@ -26,10 +23,6 @@ def _up(url: str, http_get) -> bool:
 
 def ollama_up(http_get=httpx.get) -> bool:
     return _up(f"{OLLAMA_URL}/api/tags", http_get)
-
-
-def llama_up(http_get=httpx.get) -> bool:
-    return _up(f"{LLAMA_URL}/v1/models", http_get)
 
 
 def _poll_down(is_up, sleep, deadline_s: int) -> bool:
@@ -80,7 +73,7 @@ def stop_ollama(
     deadline_s: int = 10,
 ) -> str:
     """"down" once /api/tags stops answering. brew services stop first; a
-    server that keeps answering gets pkill'd — the exclusivity guarantee is
+    server that keeps answering gets pkill'd — the verified-down guarantee is
     worth more than politeness. "failed" means it would not die."""
     if not ollama_up(http_get):
         return "down"
@@ -90,21 +83,5 @@ def stop_ollama(
         return "down"
     run_cmd(["pkill", "-x", "ollama"])
     if _poll_down(lambda: ollama_up(http_get), sleep, deadline_s):
-        return "down"
-    return "failed"
-
-
-def stop_llama(
-    run_cmd=subprocess.run,
-    http_get=httpx.get,
-    sleep=time.sleep,
-    deadline_s: int = 10,
-) -> str:
-    """"down" once :8080 stops answering. llama-server has no service
-    manager (we launch it detached), so pkill is the primary lever."""
-    if not llama_up(http_get):
-        return "down"
-    run_cmd(["pkill", "-x", "llama-server"])
-    if _poll_down(lambda: llama_up(http_get), sleep, deadline_s):
         return "down"
     return "failed"

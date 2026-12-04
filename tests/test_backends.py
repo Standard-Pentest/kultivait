@@ -1,9 +1,7 @@
 from kultivait.backends import (
-    LlamaCppBackend,
     OllamaBackend,
     from_ollama_tool_calls,
     is_truncated,
-    merge_tool_call_deltas,
     to_ollama_messages,
 )
 
@@ -54,63 +52,6 @@ def test_openai_tool_history_converts_to_ollama_format():
     assert converted[2] == {"role": "tool", "content": "print('hi')"}
     # plain messages pass through untouched
     assert converted[0] == {"role": "user", "content": "read a.py"}
-
-
-def test_llamacpp_payload_is_openai_native():
-    # llama-server speaks OpenAI format directly: no message translation,
-    # no options.num_ctx (context size is fixed at server launch via -c).
-    backend = LlamaCppBackend("qwen2.5-14b-instruct-q4_k_m.gguf")
-    messages = [{"role": "user", "content": "hi"}]
-    tools = [{"type": "function", "function": {"name": "bash"}}]
-    payload = backend._payload(messages, tools, stream=True)
-    assert payload["model"] == "qwen2.5-14b-instruct-q4_k_m.gguf"
-    assert payload["messages"] == messages
-    assert payload["tools"] == tools
-    assert payload["stream"] is True
-    assert "options" not in payload
-
-
-def test_llamacpp_parses_openai_response_into_completion():
-    data = {
-        "choices": [
-            {
-                "message": {
-                    "content": "done",
-                    "tool_calls": [
-                        {
-                            "id": "call_abc",
-                            "type": "function",
-                            "function": {"name": "bash", "arguments": '{"cmd": "ls"}'},
-                        }
-                    ],
-                }
-            }
-        ],
-        "usage": {"prompt_tokens": 12, "completion_tokens": 3},
-    }
-    completion = LlamaCppBackend._parse(data)
-    assert completion.text == "done"
-    assert completion.tokens_in == 12
-    assert completion.tokens_out == 3
-    assert completion.cost_usd == 0.0
-    assert completion.local is True
-    assert completion.tool_calls[0]["function"]["name"] == "bash"
-    # truncation detection is an ollama quirk (pinned prompt_eval_count);
-    # llama.cpp has no equivalent signal, so this stays False
-    assert completion.truncated is False
-
-
-def test_merge_tool_call_deltas_accumulates_streamed_fragments():
-    # OpenAI streaming splits a tool call across chunks: the first carries
-    # id/name, later ones append argument text, keyed by index.
-    acc: dict = {}
-    merge_tool_call_deltas(
-        acc, [{"index": 0, "id": "call_1", "function": {"name": "bash", "arguments": '{"cm'}}]
-    )
-    merge_tool_call_deltas(acc, [{"index": 0, "function": {"arguments": 'd": "ls"}'}}])
-    assert acc[0]["id"] == "call_1"
-    assert acc[0]["function"]["name"] == "bash"
-    assert acc[0]["function"]["arguments"] == '{"cmd": "ls"}'
 
 
 def test_ollama_tool_calls_convert_to_openai_format():
@@ -170,29 +111,12 @@ def test_ollama_payload_passes_openai_tools_through():
     assert payload["tools"] == openai_tools
 
 
-def test_llamacpp_payload_translates_anthropic_tools():
-    # E8's exact failure: llama-server 500 "Failed to parse tools: Missing
-    # tool type" on Anthropic flat tools
-    backend = LlamaCppBackend("qwen3-14b-q4km")
-    payload = backend._payload(
-        [{"role": "user", "content": "hi"}], ANTHROPIC_TOOLS, stream=True
-    )
-    assert payload["tools"][0]["type"] == "function"
-    assert payload["tools"][0]["function"]["name"] == "get_weather"
-    assert payload["tools"][0]["function"]["parameters"] == ANTHROPIC_TOOLS[0]["input_schema"]
-    assert "input_schema" not in payload["tools"][0]
-
-
 def test_backends_have_local_attribute():
-    from kultivait.backends import CLIBackend, LlamaCppBackend, OllamaBackend
+    from kultivait.backends import CLIBackend, OllamaBackend
 
     ollama = OllamaBackend("qwen3:14b")
     assert ollama.local is True
     assert OllamaBackend.local is True
-
-    llamacpp = LlamaCppBackend("model.gguf")
-    assert llamacpp.local is True
-    assert LlamaCppBackend.local is True
 
     cli = CLIBackend(["claude"], price_in=3.0, price_out=15.0)
     assert cli.local is False
@@ -457,44 +381,3 @@ def test_cli_backend_stream_passes_effort_kwargs(monkeypatch):
     assert captured_argv[-1] == [
         "claude", "-p", "[user] hi", "--effort", "medium", "-m", "sonnet", "--output-format", "json"
     ]
-
-
-
-
-def test_llamacpp_stream_error_carries_provider_reason(monkeypatch):
-    """A context-overflow 400 must carry llama-server's own message out of
-    the stream — the body is unreadable anywhere else (the generator's
-    with-block is gone by the time server.py renders the error)."""
-    import json as _json
-
-    import httpx as _hx
-    import pytest as _pytest
-
-    from kultivait.backends import LlamaCppBackend
-
-    body = _json.dumps(
-        {"error": {"code": 400, "message": "request (20362 tokens) exceeds the available context size (16384 tokens)"}}
-    ).encode()
-
-    class _Resp:
-        status_code = 400
-        is_error = True
-
-        def read(self):
-            return body
-
-    class _Ctx:
-        def __enter__(self):
-            return _Resp()
-
-        def __exit__(self, *a):
-            return False
-
-    monkeypatch.setattr(_hx, "stream", lambda *a, **k: _Ctx())
-    gen = LlamaCppBackend("m", "http://localhost:8080").stream(
-        [{"role": "user", "content": "x"}]
-    )
-    with _pytest.raises(RuntimeError) as ei:
-        next(gen)
-    assert "llama-server 400" in str(ei.value)
-    assert "exceeds the available context size" in str(ei.value)

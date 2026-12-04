@@ -1,71 +1,97 @@
 from kultivait.config import Config, TierSpec, detect, load_config, save_config
 
 
-def test_config_roundtrip_llamacpp_runtime(tmp_path):
-    config = Config(
-        runtime="llamacpp",
-        chat_base_url="http://localhost:8080",
-        embed_base_url="http://localhost:8081",
-        embed_model="nomic-embed-text-v1.5.Q8_0.gguf",
-        distill_model="qwen2.5-14b-instruct-q4_k_m.gguf",
-        tiers=[
-            TierSpec(
-                name="gemma-3-4b-it-Q4_K_M.gguf", role="simple",
-                kind="llamacpp", model="gemma-3-4b-it-Q4_K_M.gguf",
-            ),
-        ],
-    )
-    path = tmp_path / "config.toml"
-    save_config(config, path)
-    loaded = load_config(path)
-    # #211: save writes the EFFECTIVE seat — the unset model resolved to the
-    # runtime-native distill_model on disk, so it loads back set
-    assert loaded.distill.model == config.distill_model
-    assert [t.model for t in loaded.tiers] == ["gemma-3-4b-it-Q4_K_M.gguf"]
-    assert loaded.runtime == "llamacpp"
-    assert loaded.embed_model == config.embed_model
-    assert loaded.chat_base_url == config.chat_base_url
-
-
-def test_embed_url_falls_back_to_chat_url():
+def test_embed_url_is_the_chat_url():
     assert Config(chat_base_url="http://x:1").embed_url() == "http://x:1"
-    assert (
-        Config(chat_base_url="http://x:1", embed_base_url="http://y:2").embed_url()
-        == "http://y:2"
-    )
 
 
-def test_detect_llamacpp_maps_gguf_names_to_tiers():
+def test_detect_rejects_non_ollama_runtime():
+    # ADR 0027: ollama is the only local runtime — anything else is a
+    # loud error, never a silently miswired config
+    import pytest
+
+    with pytest.raises(ValueError, match="llama.cpp support was removed"):
+        detect(["qwen3:14b"], [], runtime="llamacpp")
+
+
+def test_detect_sizes_unparseable_names_by_bytes():
+    # a model whose name carries no parameter count: disk size decides
     config = detect(
-        ollama_models=[
-            "gemma-3-4b-it-Q4_K_M.gguf",
-            "qwen2.5-14b-instruct-q4_k_m.gguf",
-            "nomic-embed-text-v1.5.Q8_0.gguf",
-        ],
+        ollama_models=["mystery-model", "tiny"],
         available_clis=[],
-        runtime="llamacpp",
-    )
-    roles = {t.role: t for t in config.tiers}
-    assert roles["simple"].model == "gemma-3-4b-it-Q4_K_M.gguf"
-    assert roles["simple"].kind == "llamacpp"
-    assert roles["reasoning"].model == "qwen2.5-14b-instruct-q4_k_m.gguf"
-    assert config.embed_model == "nomic-embed-text-v1.5.Q8_0.gguf"
-    assert config.runtime == "llamacpp"
-    assert config.chat_base_url == "http://localhost:8080"
-
-
-def test_detect_llamacpp_sizes_unparseable_gguf_by_bytes():
-    # a GGUF whose filename carries no parameter count: disk size decides
-    config = detect(
-        ollama_models=["mystery-model.gguf", "tiny.gguf"],
-        available_clis=[],
-        sizes={"mystery-model.gguf": 9_000_000_000, "tiny.gguf": 500_000_000},
-        runtime="llamacpp",
+        sizes={"mystery-model": 9_000_000_000, "tiny": 500_000_000},
     )
     roles = {t.role: t for t in config.tiers}
     # 9 GB / 0.75 ≈ 12B: above the simple floor; 0.5 GB is sub-floor
-    assert roles["reasoning"].model == "mystery-model.gguf"
-    assert roles["simple"].model == "mystery-model.gguf"
+    assert roles["reasoning"].model == "mystery-model"
+    assert roles["simple"].model == "mystery-model"
+
+
+# --- ADR 0027 migration guard: <=0.4.1 configs fail with the fix -------------
+
+MIGRATION_MSG = "llama.cpp support was removed in kultivait 0.5.0"
+
+
+def _write(tmp_path, body: str):
+    path = tmp_path / "config.toml"
+    path.write_text(body)
+    return path
+
+
+def test_load_config_rejects_llamacpp_runtime(tmp_path):
+    import pytest
+
+    path = _write(
+        tmp_path,
+        'runtime = "llamacpp"\nchat_base_url = "http://localhost:8080"\n',
+    )
+    with pytest.raises(ValueError, match=MIGRATION_MSG):
+        load_config(path)
+
+
+def test_load_config_rejects_llamacpp_tier(tmp_path):
+    import pytest
+
+    path = _write(
+        tmp_path,
+        'runtime = "ollama"\n'
+        'chat_base_url = "http://localhost:11434"\n'
+        "[[tiers]]\n"
+        'name = "gemma-q4"\n'
+        'role = "simple"\n'
+        'kind = "llamacpp"\n',
+    )
+    with pytest.raises(ValueError, match=MIGRATION_MSG):
+        load_config(path)
+
+
+def test_load_config_rejects_embed_base_url(tmp_path):
+    import pytest
+
+    path = _write(
+        tmp_path,
+        'runtime = "ollama"\n'
+        'chat_base_url = "http://localhost:11434"\n'
+        'embed_base_url = "http://localhost:8081"\n',
+    )
+    with pytest.raises(ValueError, match=MIGRATION_MSG):
+        load_config(path)
+
+
+def test_load_config_error_names_the_tier_and_the_fix(tmp_path):
+    import pytest
+
+    path = _write(
+        tmp_path,
+        "[[tiers]]\n"
+        'name = "gemma-q4"\n'
+        'role = "simple"\n'
+        'kind = "llamacpp"\n',
+    )
+    with pytest.raises(ValueError) as ei:
+        load_config(path)
+    assert "gemma-q4" in str(ei.value)
+    assert "kultivait init" in str(ei.value)
 
 
 def test_config_roundtrip(tmp_path):

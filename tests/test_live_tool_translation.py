@@ -3,7 +3,7 @@
 E8 (claude-socket loopback) proved /v1/messages forwarded Anthropic flat tools
 to local runtimes untranslated — llama.cpp hard-500'd; ollama's response was
 never tested. These tests run against a real ollama instance and skip (not
-fail) when none is serving. Never-both-up: this leg requires llama-server
+fail) when none is serving.
 DOWN; if it answers on :8080 the runtime policy is violated and both tests
 skip with that reason.
 """
@@ -59,7 +59,6 @@ def _installed_models() -> list[str]:
 
 
 ollama_up = _probe(f"{OLLAMA_URL}/api/tags")
-llamacpp_up = _probe("http://localhost:8080/health")
 model_installed = any(m.split(":")[0] == MODEL.split(":")[0] for m in _installed_models())
 
 pytestmark = pytest.mark.skipif(
@@ -68,7 +67,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.mark.skipif(llamacpp_up, reason="never-both-up violated: llama-server also serving")
 @pytest.mark.skipif(not model_installed, reason=f"model {MODEL} not pulled")
 def test_t5_live_ollama_accepts_translated_anthropic_tools():
     backend = OllamaBackend(MODEL, base_url=OLLAMA_URL)
@@ -86,7 +84,6 @@ def test_t5_live_ollama_accepts_translated_anthropic_tools():
         assert "berlin" in json.dumps(args).lower()
 
 
-@pytest.mark.skipif(llamacpp_up, reason="never-both-up violated: llama-server also serving")
 @pytest.mark.skipif(not model_installed, reason=f"model {MODEL} not pulled")
 def test_t4_live_messages_endpoint_serves_anthropic_tools_locally(tmp_path):
     import socket

@@ -22,10 +22,10 @@ def test_cmd_init_survives_bare_machine(monkeypatch, tmp_path):
     instead of crashing with a connection error."""
     _linear_env(monkeypatch, tmp_path)
 
-    def refuse(runtime):
+    def refuse():
         raise httpx.ConnectError("nothing listening")
 
-    monkeypatch.setattr(cli, "_survey_local", refuse)
+    monkeypatch.setattr(cli, "_survey_ollama", refuse)
     cli.cmd_init(argparse.Namespace(no_setup=True, setup=False))
     assert 'kind = "virtual"' in (tmp_path / "config.toml").read_text()
 
@@ -34,7 +34,7 @@ def test_cmd_init_no_setup_never_opens_screen(monkeypatch, tmp_path):
     _linear_env(monkeypatch, tmp_path)
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)  # TTY, but opted out
     monkeypatch.setattr(cli, "_run_setup_screen", lambda first_run: 1 / 0)
-    monkeypatch.setattr(cli, "_survey_local", lambda r: ([], {}))
+    monkeypatch.setattr(cli, "_survey_ollama", lambda: ([], {}))
     cli.cmd_init(argparse.Namespace(no_setup=True, setup=False))  # ZeroDivision if routed
 
 
@@ -42,7 +42,7 @@ def test_cmd_init_non_tty_stays_linear_even_on_first_run(monkeypatch, tmp_path):
     _linear_env(monkeypatch, tmp_path)
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
     monkeypatch.setattr(cli, "_run_setup_screen", lambda first_run: 1 / 0)
-    monkeypatch.setattr(cli, "_survey_local", lambda r: ([], {}))
+    monkeypatch.setattr(cli, "_survey_ollama", lambda: ([], {}))
     monkeypatch.setattr(cli.onboarding, "ONBOARDING_PATH", tmp_path / "onboarding.json")
     cli.cmd_init(argparse.Namespace(no_setup=False, setup=False))
     assert (tmp_path / "config.toml").exists()
@@ -53,9 +53,8 @@ def _routing_env(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
     monkeypatch.setattr(cli.onboarding, "ONBOARDING_PATH", tmp_path / "onboarding.json")
     monkeypatch.setattr(cli, "CONFIG_PATH", tmp_path / "config.toml")
-    monkeypatch.setattr(cli, "_survey_local", lambda r: ([], {}))
+    monkeypatch.setattr(cli, "_survey_ollama", lambda: ([], {}))
     monkeypatch.setattr(cli, "_available_clis", lambda: [])
-    monkeypatch.setattr(cli, "_detect_runtime", lambda: "ollama")
     monkeypatch.delenv("KULTIVAIT_RUNTIME", raising=False)
 
 
@@ -91,7 +90,7 @@ def test_first_run_routes_to_screen_and_skip_writes_marker(monkeypatch, tmp_path
 
 def test_completed_outcome_writes_unskipped_marker(monkeypatch, tmp_path):
     _routing_env(monkeypatch, tmp_path)
-    _fake_screen(monkeypatch, "completed", runtime="llamacpp")
+    _fake_screen(monkeypatch, "completed", runtime="ollama")
     cli.cmd_init(argparse.Namespace(no_setup=False, setup=False))
     assert '"skipped": false' in (tmp_path / "onboarding.json").read_text()
     assert (tmp_path / "config.toml").exists()
@@ -109,7 +108,7 @@ def test_setup_flag_reopens_screen_when_marker_complete(monkeypatch, tmp_path):
     onboarding.complete(path=tmp_path / "onboarding.json")
     _routing_env(monkeypatch, tmp_path)
     seen = {}
-    _fake_screen(monkeypatch, "completed", runtime="llamacpp", seen=seen)
+    _fake_screen(monkeypatch, "completed", runtime="ollama", seen=seen)
     cli.cmd_init(argparse.Namespace(no_setup=False, setup=True))
     assert seen["first_run"] is False
     assert (tmp_path / "config.toml").exists()

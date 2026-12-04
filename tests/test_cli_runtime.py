@@ -1,5 +1,6 @@
-"""Runtime detection and dispatch: the seams where cli.py picks ollama vs
-llama.cpp. HTTP is faked at the httpx boundary; no server required."""
+"""Runtime detection and dispatch: the seam where cli.py talks to ollama
+(ADR 0027: the only local runtime). HTTP is faked at the httpx boundary;
+no server required."""
 
 import numpy as np
 
@@ -19,53 +20,17 @@ class FakeResponse:
         return self._payload
 
 
-def test_runtime_env_override_wins(monkeypatch):
-    monkeypatch.setenv("KULTIVAIT_RUNTIME", "llamacpp")
-    # no probing should even matter
-    monkeypatch.setattr(cli, "_reachable", lambda url: False)
-    assert cli._detect_runtime() == "llamacpp"
-
-
-def test_runtime_prefers_ollama_when_both_reachable(monkeypatch):
-    monkeypatch.delenv("KULTIVAIT_RUNTIME", raising=False)
+def test_running_runtime_ollama(monkeypatch):
     monkeypatch.setattr(cli, "_reachable", lambda url: True)
-    assert cli._detect_runtime() == "ollama"
+    assert cli._running_runtime() == "ollama"
 
 
-def test_runtime_falls_back_to_llamacpp_when_only_it_answers(monkeypatch):
-    monkeypatch.delenv("KULTIVAIT_RUNTIME", raising=False)
-    monkeypatch.setattr(cli, "_reachable", lambda url: "8080" in url)
-    assert cli._detect_runtime() == "llamacpp"
+def test_running_runtime_none_when_nothing_answers(monkeypatch):
+    monkeypatch.setattr(cli, "_reachable", lambda url: False)
+    assert cli._running_runtime() is None
 
 
-def test_embed_batch_dispatches_to_openai_endpoint_for_llamacpp(monkeypatch):
-    seen = {}
-
-    def fake_post(url, json=None, timeout=None):
-        seen["url"] = url
-        # out-of-order indices: the OpenAI response carries an index per
-        # embedding and must be re-sorted to match the input order
-        return FakeResponse(
-            {
-                "data": [
-                    {"index": 1, "embedding": [1.0, 1.0]},
-                    {"index": 0, "embedding": [0.0, 0.0]},
-                ]
-            }
-        )
-
-    monkeypatch.setattr(cli.httpx, "post", fake_post)
-    config = Config(
-        runtime="llamacpp",
-        chat_base_url="http://localhost:8080",
-        embed_model="nomic-embed-text-v1.5.Q8_0",
-    )
-    vecs = cli._embed_batch(config, ["a", "b"])
-    assert seen["url"] == "http://localhost:8080/v1/embeddings"
-    assert np.array_equal(vecs, np.array([[0.0, 0.0], [1.0, 1.0]]))
-
-
-def test_embed_batch_uses_ollama_endpoint_and_embed_base_url(monkeypatch):
+def test_embed_batch_uses_ollama_embed_endpoint(monkeypatch):
     seen = {}
 
     def fake_post(url, json=None, timeout=None):
@@ -73,33 +38,26 @@ def test_embed_batch_uses_ollama_endpoint_and_embed_base_url(monkeypatch):
         return FakeResponse({"embeddings": [[0.5, 0.5]]})
 
     monkeypatch.setattr(cli.httpx, "post", fake_post)
-    config = Config(embed_model="nomic-embed-text", embed_base_url="http://elsewhere:9999")
+    config = Config(embed_model="nomic-embed-text")
     cli._embed_batch(config, ["a"])
-    # embed_base_url wins over chat_base_url when set
-    assert seen["url"] == "http://elsewhere:9999/api/embed"
+    assert seen["url"] == "http://localhost:11434/api/embed"
 
 
-def test_distiller_uses_openai_chat_for_llamacpp(monkeypatch):
+def test_distiller_uses_ollama_chat(monkeypatch):
     seen = {}
 
     def fake_post(url, json=None, timeout=None):
         seen["url"] = url
         seen["payload"] = json
-        return FakeResponse(
-            {"choices": [{"message": {"content": "<think>hmm</think>the brief"}}]}
-        )
+        return FakeResponse({"message": {"content": "<think>hmm</think>the brief"}})
 
     monkeypatch.setattr(cli.httpx, "post", fake_post)
-    config = Config(
-        runtime="llamacpp",
-        chat_base_url="http://localhost:8080",
-        distill_model="qwen2.5-0.5b-instruct-q4_k_m",
-    )
+    config = Config(chat_base_url="http://localhost:11434", distill_model="qwen3:4b")
     generate = cli._distill_generate_for(config)
     assert generate("distill this") == "the brief"
-    assert seen["url"] == "http://localhost:8080/v1/chat/completions"
-    # num_ctx is an ollama option; the OpenAI payload must not carry it
-    assert "options" not in seen["payload"]
+    assert seen["url"] == "http://localhost:11434/api/chat"
+    # num_ctx is an ollama option: the local payload must carry it
+    assert seen["payload"]["options"]["num_ctx"] == config.num_ctx
 
 
 def test_build_backends_with_api_tiers(monkeypatch):
@@ -135,17 +93,12 @@ def test_embed_batch_connect_error_provides_clean_exit(monkeypatch):
         raise httpx.ConnectError("Connection refused")
 
     monkeypatch.setattr(cli.httpx, "post", fake_post_fail)
-    monkeypatch.setattr(cli, "_running_runtime", lambda: "ollama")
 
-    config = Config(
-        runtime="llamacpp",
-        chat_base_url="http://localhost:8080",
-        embed_model="nomic-embed-text-v1.5.Q8_0",
-    )
+    config = Config(embed_model="nomic-embed-text")
     with pytest.raises(SystemExit) as exc:
         cli._embed_batch(config, ["a"])
-    assert "Cannot connect to llama-server at http://localhost:8080" in str(exc.value)
-    assert "ollama is currently running" in str(exc.value)
+    assert "Cannot connect to ollama at http://localhost:11434" in str(exc.value)
+    assert "ollama serve" in str(exc.value)
 
 
 def test_cmd_serve_passes_configured_preprocess_generator(monkeypatch):
@@ -164,15 +117,9 @@ def test_cmd_serve_passes_configured_preprocess_generator(monkeypatch):
     monkeypatch.setattr(cli, "build_gate", lambda c: None)
     monkeypatch.setattr(cli, "_stdin_is_tty", lambda: False)
 
-    config = Config(
-        runtime="llamacpp",
-        chat_base_url="http://localhost:8080",
-        distill_model="my-distill-model",
-    )
+    config = Config(distill_model="my-distill-model")
     monkeypatch.setattr(cli, "get_config", lambda: config)
 
     cli.cmd_serve(argparse.Namespace(port=4114))
     assert "preprocess_generate" in captured
     assert callable(captured["preprocess_generate"])
-
-
