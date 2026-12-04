@@ -355,3 +355,14 @@ def test_a_first_init_writes_no_salt(tmp_path):
     path = tmp_path / "config.toml"
     save_config(Config(), path)
     assert "install_salt" not in path.read_text()
+
+
+def test_init_on_a_config_that_no_longer_parses_keeps_its_salt(tmp_path):
+    # a hand-edit that broke the file is what sends someone to `kultivait
+    # init`; regenerating must not cost the install its salt
+    from kultivait import privacy
+
+    path = tmp_path / "config.toml"
+    path.write_text('port = 4114\ninstall_salt = "abc"\nmodel = \n')
+    save_config(Config(), path)  # what `kultivait init` does
+    assert privacy.read_install_salt(path) == "abc"

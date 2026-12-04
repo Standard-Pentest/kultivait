@@ -9,10 +9,12 @@ invariant on the export path.
 import json
 import socket
 import stat
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
 from kultivait import cli, privacy
@@ -40,15 +42,63 @@ def test_install_salt_generated_once_and_persistent(tmp_path):
     assert 'runtime = "ollama"' in body  # other lines untouched
 
 
-def test_install_salt_goes_above_the_tables(tmp_path):
-    # a key appended after a table header belongs to that table in TOML
+def test_a_new_install_salt_goes_at_the_top_of_the_config(tmp_path):
+    # the start of a file is the one place a key is always top-level; a line
+    # that looks like a table header may only be text (see the tests below)
     cfg = tmp_path / "config.toml"
-    cfg.write_text('runtime = "ollama"\n\n[distill]\nmodel = "m"\n')
+    cfg.write_text('# mine\n\nruntime = "ollama"\n\n[distill]\nmodel = "m"\n')
     salt = privacy.ensure_install_salt(cfg)
-    lines = cfg.read_text().splitlines()
-    salt_at = lines.index(f'install_salt = "{salt}"')
-    assert lines.index('runtime = "ollama"') < salt_at < lines.index("[distill]")
-    assert lines[-1] == 'model = "m"'  # the table's own lines are untouched
+    assert cfg.read_text().splitlines() == [
+        "# mine", "", f'install_salt = "{salt}"',
+        'runtime = "ollama"', "", "[distill]", 'model = "m"',
+    ]
+
+
+def test_a_new_install_salt_never_lands_inside_a_multi_line_string(tmp_path):
+    # the first line that looks like a table header here is only text
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('motd = """\n[kultivait serve] starts the proxy.\n"""\nnum_ctx = 8192\n\n[distill]\nmodel = "m"\n')
+    before = tomllib.loads(cfg.read_text())
+    salt = privacy.ensure_install_salt(cfg)
+    after = tomllib.loads(cfg.read_text())
+    assert after == {**before, "install_salt": salt}
+    assert after["motd"] == "[kultivait serve] starts the proxy.\n"
+    assert privacy.read_install_salt(cfg) == salt
+
+
+@pytest.mark.parametrize("config", [
+    'port = 4114\n',                                        # no table at all
+    '[distill]\nmodel = "m"\n',                             # a file that opens on a table
+    'motd = """\n[t] is a tier. """\nport = 4114\n',        # a string closing on a "[" line
+    'matrix = [\n[1, 2],\n]\n',                             # a bracket line inside an array
+    'motd = """\ninstall_salt = "not a key"\n"""\n',        # the key's own shape, as text
+    '# [distill] sits below\nport = 4114\n',                # a header, commented
+    '# install_salt = "retired"\nport = 4114\n',            # a salt, commented out
+    'port = 4114\ninstall_salt = ""\n',                     # a salt with no value
+    'port = 4114\n"install_salt" = ""\n',                   # the same, quoted by hand
+    'motd = """\ninstall_salt = "not a key"\n"""\ninstall_salt = ""\n',  # both at once
+    'port = 4114\r\n\r\n[distill]\r\nmodel = "m"\r\n',      # Windows line endings
+])
+def test_a_new_install_salt_changes_no_other_value(tmp_path, config):
+    # whatever the file holds, the parser must see one new key and nothing
+    # else different
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(config)
+    before = tomllib.loads(cfg.read_text())
+    salt = privacy.ensure_install_salt(cfg)
+    assert tomllib.loads(cfg.read_text()) == {**before, "install_salt": salt}
+    assert privacy.read_install_salt(cfg) == salt
+
+
+def test_a_rewrite_that_would_change_another_value_is_not_written(tmp_path):
+    # the guard at the end of the line writer: nothing is written that the
+    # parser cannot vouch for, even for a line the product never writes
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('port = 4114\ninstall_salt = ""\n')
+    original = cfg.read_text()
+    with pytest.raises(ValueError, match="without changing another value"):
+        privacy._upsert_config_line(cfg, "install_salt =")
+    assert cfg.read_text() == original
 
 
 def test_a_stranded_salt_is_reused_not_rotated(tmp_path):
@@ -56,6 +106,45 @@ def test_a_stranded_salt_is_reused_not_rotated(tmp_path):
     cfg = tmp_path / "config.toml"
     cfg.write_text('[distill]\ninstall_salt = "abc"\n')
     assert privacy.ensure_install_salt(cfg) == "abc"
+
+
+def test_the_salt_key_is_matched_whole(tmp_path):
+    # a key that merely starts with the salt's name is not the salt
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('install_salt_extra = "NOTME"\ninstall_salt = "real"\n')
+    assert privacy.read_install_salt(cfg) == "real"
+
+
+@pytest.mark.parametrize("line", [
+    'install_salt = "real"',
+    "install_salt = 'real'",
+    'install_salt="real"',
+    'install_salt = "real"  # set by hand',
+    '"install_salt" = "real"',
+    '# install_salt = "retired"\ninstall_salt = "real"',
+])
+def test_the_salt_is_read_the_way_the_config_loader_reads_keys(tmp_path, line):
+    # the same parser decides what a key is, whatever a hand edit did to it
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f"port = 4114\n{line}\n")
+    original = cfg.read_text()
+    assert privacy.read_install_salt(cfg) == "real"
+    assert privacy.ensure_install_salt(cfg) == "real"  # nothing written, nothing rotated
+    assert cfg.read_text() == original
+
+
+def test_text_that_merely_looks_like_the_salt_line_is_not_the_salt(tmp_path):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('motd = """\ninstall_salt = "not a key"\n"""\ninstall_salt = "real"\n')
+    assert privacy.read_install_salt(cfg) == "real"
+
+
+def test_the_salt_is_still_found_in_a_config_that_no_longer_parses(tmp_path):
+    # a hand-edit that broke the file is on its way to a regenerating init;
+    # that repair must not cost the install its salt
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('port = 4114\ninstall_salt = "abc"\nmodel = \n')
+    assert privacy.read_install_salt(cfg) == "abc"
 
 
 def test_repo_hash_is_salted_and_leaks_no_path(tmp_path):

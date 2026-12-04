@@ -12,6 +12,7 @@ import json
 import re
 import secrets
 import subprocess
+import tomllib
 from pathlib import Path
 
 POLICY_VERSION = "v0.5.0-dp"
@@ -36,18 +37,47 @@ SECRET_PATTERNS: tuple[re.Pattern, ...] = tuple(
 )
 
 
+SALT_KEY = "install_salt"
+
+
 def read_install_salt(config_path: Path) -> "str | None":
-    """The per-install salt as stored in the config, wherever its line sits
-    (builds through 0.5.0 appended it under `[distill]`), or None."""
+    """The per-install salt as stored in the config, or None. Builds through
+    0.5.0 filed it under `[distill]`, so that table is read as well as the
+    top level. The config's own parser decides what a key is: text that
+    merely looks like the line — inside a multi-line string, commented out
+    — is not one."""
     config_path = Path(config_path)
     if not config_path.is_file():
         return None
-    for line in config_path.read_text().splitlines():
-        if line.startswith("install_salt") and "=" in line:
-            value = line.split("=", 1)[1].strip().strip('"')
+    text = config_path.read_text()
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        # a config on its way to a regenerating `init`: keep whatever salt a
+        # line still shows, rather than rotate every repo hash in the ledger
+        return _scan_for_salt(text)
+    for holder in (data, data.get("distill")):
+        salt = holder.get(SALT_KEY) if isinstance(holder, dict) else None
+        if isinstance(salt, str) and salt:
+            return salt
+    return None
+
+
+def _scan_for_salt(text: str) -> "str | None":
+    """The salt line by text alone, for a config the parser rejects."""
+    for line in text.splitlines():
+        if _key_name(line) == SALT_KEY:
+            value = line.partition("=")[2].strip().strip("\"'")
             if value:
                 return value
     return None
+
+
+def _key_name(line: str) -> "str | None":
+    """The bare name of the key a line holds, quoted or not; None when the
+    line holds no `=` at all."""
+    name, sep, _ = line.partition("=")
+    return name.strip().strip("\"'") if sep else None
 
 
 def ensure_install_salt(config_path: Path) -> str:
@@ -59,23 +89,54 @@ def ensure_install_salt(config_path: Path) -> str:
     if salt:
         return salt
     salt = secrets.token_hex(16)
-    _upsert_config_line(config_path, f'install_salt = "{salt}"')
+    _upsert_config_line(config_path, f'{SALT_KEY} = "{salt}"')
     return salt
 
 
 def _upsert_config_line(config_path: Path, line: str) -> None:
-    """Insert or replace a flat top-level `key = value` line in the config,
-    leaving every other line byte-identical. It goes above the first table
-    header: a key appended after one belongs to that table in TOML."""
+    """Write a flat top-level `key = value` line into the config and leave
+    every other value as it was. The line goes at the top, under any leading
+    comments: the start of a file is the one place a key is always
+    top-level. A header found by eye may be text inside a multi-line string,
+    and a key written after a real one belongs to that table. The parser has
+    the last word — a rewrite is kept only if it changed nothing else."""
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    key = line.split("=", 1)[0].strip()
-    lines = config_path.read_text().splitlines() if config_path.is_file() else []
-    out = [existing for existing in lines if existing.split("=", 1)[0].strip() != key]
-    at = next((i for i, existing in enumerate(out) if existing.lstrip().startswith("[")), len(out))
-    while at > 0 and not out[at - 1].strip():  # the blank line before a table stays above the key
-        at -= 1
-    out.insert(at, line)
-    config_path.write_text("\n".join(out) + "\n")
+    key = _key_name(line)
+    text = config_path.read_text() if config_path.is_file() else ""
+    lines = text.splitlines()
+    at = 0
+    while at < len(lines) and (not lines[at].strip() or lines[at].lstrip().startswith("#")):
+        at += 1
+    # a line already holding the key goes, or the file would have two of
+    # them; which line that is, only the parse of the result can say
+    attempts = [lines] + [
+        lines[:i] + lines[i + 1:]
+        for i, existing in enumerate(lines)
+        if _key_name(existing) == key
+    ]
+    for kept in attempts:
+        out = "\n".join(kept[:at] + [line] + kept[at:]) + "\n"
+        if _changes_only(text, out, key, line):
+            config_path.write_text(out)
+            return
+    raise ValueError(
+        f"cannot add `{key}` to {config_path} without changing another value; "
+        "run `kultivait init` to regenerate the config"
+    )
+
+
+def _changes_only(before: str, after: str, key: str, line: str) -> bool:
+    """True when `after` parses to what `before` parsed to, plus the one key
+    the line adds. A file that did not parse cannot be checked against, and
+    anything stands for it."""
+    try:
+        was = tomllib.loads(before)
+    except tomllib.TOMLDecodeError:
+        return True
+    try:
+        return tomllib.loads(after) == {**was, key: tomllib.loads(line)[key]}
+    except tomllib.TOMLDecodeError:
+        return False
 
 
 def _git_root(path: Path) -> Path:
