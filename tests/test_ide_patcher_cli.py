@@ -107,3 +107,52 @@ def test_atomic_write_no_partial(fake_ide):
     assert not tmps
     # the settings file is valid JSON
     json.loads(fake_ide.read_text())
+
+
+# ---------------------------------------------------------------- what it cannot read
+
+
+def test_a_settings_file_it_cannot_read_is_left_alone(tmp_path):
+    """VS Code, Cursor and Windsurf all take comments and trailing commas in
+    settings.json. The patcher did not: one comment crashed it, and a
+    rewrite would have cost the user every comment in the file."""
+    settings = tmp_path / "settings.json"
+    for text in ('// mine\n{"editor.fontSize": 14}', '{"editor.fontSize": 14,}'):
+        settings.write_text(text)
+        for dry_run in (True, False):
+            result = patch_ide("cursor", settings, "http://localhost:4114", dry_run=dry_run)
+            assert settings.read_text() == text
+            assert result["patched"] is False
+            assert "leaving untouched" in result["note"]
+        assert not (tmp_path / ("settings.json" + BACKUP_SUFFIX)).exists()
+
+
+def test_hook_ide_reports_a_file_it_left_alone(tmp_path, capsys, monkeypatch):
+    import argparse
+
+    from kultivait import cli
+
+    settings = tmp_path / "settings.json"
+    settings.write_text('// mine\n{"editor.fontSize": 14}')
+    monkeypatch.setattr("kultivait.hook.ide.detect_all", lambda platform="darwin": {"cursor": settings})
+    cli.cmd_hook_ide(argparse.Namespace(host="127.0.0.1", port=4114, ide=None, restore=False, dry_run=False))
+    out = capsys.readouterr().out
+    assert "leaving untouched" in out
+    assert "already routed" not in out
+
+
+# ---------------------------------------------------------------- the backup
+
+
+def test_a_second_patch_keeps_the_first_backup(fake_ide):
+    """The backup is the user's own settings from before kultivait touched
+    them. A re-patch — the port moved, the key was removed by hand —
+    overwrote it with the already-patched file, and --restore then put the
+    proxy back instead of the original."""
+    original = fake_ide.read_text()
+    first = patch_ide("cursor", fake_ide, "http://localhost:4114")
+    second = patch_ide("cursor", fake_ide, "http://localhost:4999")
+    assert second["patched"] is True
+    assert Path(first["backup"]).read_text() == original
+    assert restore_ide(fake_ide) is True
+    assert fake_ide.read_text() == original

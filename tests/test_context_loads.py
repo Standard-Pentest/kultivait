@@ -1,11 +1,10 @@
 """H3 (#90) tests: context-scale workloads — token floors, determinism, wiring."""
 
 import json
-from pathlib import Path
 
 import pytest
 
-from kultivait.capability_eval import TaskCase, load_corpus, run_task
+from kultivait.capability_eval import CORPUS_DEFAULT_PATH, TaskCase, load_corpus, run_task
 from kultivait.context_gen import materialize, render_module
 
 
@@ -41,7 +40,7 @@ def test_multi_file_spread_in_escalatory():
     tasks = {t.id: t for t in load_corpus()}
     esc = [t for t in tasks.values() if t.rubric["band"] == "escalatory"]
     # every escalatory task spans 5+ context files
-    raw = json.loads(Path("evals/capability_corpus/tasks.json").read_text())
+    raw = json.loads(CORPUS_DEFAULT_PATH.read_text())
     esc_ids = {t.id for t in esc}
     for t in raw:
         if t["id"] in esc_ids:
@@ -52,7 +51,7 @@ def test_multi_file_spread_in_escalatory():
 
 
 def test_far_facts_embedded_deep_and_cited():
-    raw = json.loads(Path("evals/capability_corpus/tasks.json").read_text())
+    raw = json.loads(CORPUS_DEFAULT_PATH.read_text())
     far = [t for t in raw if t.get("far_fact")]
     assert len(far) >= 3  # at least the ticket's "one task"; we ship three
     tasks = {t.id: t for t in load_corpus()}

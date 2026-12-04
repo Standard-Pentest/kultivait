@@ -267,6 +267,43 @@ def test_rotation_keeps_last_twenty(tmp_path):
     assert Path(manifest["path"]).exists()
 
 
+def test_two_gates_firing_at_once_each_keep_their_brief(tmp_path, monkeypatch):
+    """Gates fire as separate processes, and two can land in one second — a
+    subagent stops as a session compacts. Each counted the directory before
+    either wrote, so both named their brief by the same count and the same
+    second, and the second overwrote the first."""
+    import threading
+
+    monkeypatch.setattr(ambient.time, "strftime", lambda fmt: "2026-12-04 12:00:00")
+    home = tmp_path / "home"
+    both_have_counted = threading.Barrier(2)
+    real_glob = Path.glob
+
+    def count_then_hold(self, *args, **kwargs):
+        yield from real_glob(self, *args, **kwargs)
+        if self.name == "same-second" and args[:1] == ("*.md",):
+            both_have_counted.wait(timeout=5)  # neither writes before both have counted
+
+    monkeypatch.setattr(Path, "glob", count_then_hold)
+
+    def write(text: str) -> Path:
+        return ambient.write_brief(
+            home, "same-second", brief=text, from_phase="a", to_phase="b",
+            event="SubagentStop", tokens_before=10, tokens_after=1,
+        )
+
+    written: dict[str, Path] = {}
+    thread = threading.Thread(target=lambda: written.setdefault("first", write("first brief")))
+    thread.start()
+    written["second"] = write("second brief")
+    thread.join(10)
+
+    assert written["first"] != written["second"]
+    texts = sorted(p.read_text() for p in written["first"].parent.iterdir() if p.suffix == ".md")
+    assert len(texts) == 2
+    assert "first brief" in texts[0] and "second brief" in texts[1]
+
+
 # ---------- install / uninstall ----------
 
 

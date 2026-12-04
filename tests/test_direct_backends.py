@@ -183,7 +183,7 @@ def test_openai_headers_and_cache_discount_calculation():
     req_body = req["body"]
     assert "max_completion_tokens" in req_body
     assert req_body["max_completion_tokens"] >= 16384
-    assert req_body["reasoning_effort"] == "xhigh"
+    assert "reasoning_effort" not in req_body  # gpt-4o does not reason (the model table)
 
     # 3. Tool calls verification
     assert comp.tool_calls is not None

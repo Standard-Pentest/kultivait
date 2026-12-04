@@ -7,6 +7,7 @@ from target fits.
 
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -173,6 +174,29 @@ def _extract_last_user_message(messages: list[dict]) -> str:
     return ""
 
 
+def _call_under_deadline(generate: Callable[[str, str], Any], model: str, prompt: str, timeout_s: float) -> Any:
+    """Run generate on a worker and wait at most timeout_s. A generate that
+    outlives the deadline keeps running on its own thread — Python cannot
+    stop it — but the caller stops waiting."""
+    box: dict = {}
+    done = threading.Event()
+
+    def work() -> None:
+        try:
+            box["result"] = generate(model, prompt)
+        except BaseException as e:  # handed to the waiter, which decides what it means
+            box["error"] = e
+        finally:
+            done.set()
+
+    threading.Thread(target=work, daemon=True, name="kultivait-preprocessor").start()
+    if not done.wait(timeout_s):
+        raise TimeoutError(f"the preprocessor did not answer within {timeout_s}s")
+    if "error" in box:
+        raise box["error"]
+    return box["result"]
+
+
 def run(
     messages: list[dict],
     *,
@@ -191,23 +215,8 @@ def run(
 
     t0 = time.monotonic()
     try:
-        gen_result = generate(model, filled_prompt)
-        t1 = time.monotonic()
-        latency_s = round(t1 - t0, 2)
-        if latency_s > timeout_s:
-            return PreprocessResult(
-                analysis=AnalysisResult(
-                    task_type="unknown", complexity=0, signals=[], subtask_candidates=[]
-                ),
-                rewrite=last_user_msg,
-                target_fits=[],
-                max_fit=0.0,
-                derived_verdict=None,
-                confidence=0.0,
-                raw_output=None,
-                latency_s=latency_s,
-                mark=MARK_TIMEOUT,
-            )
+        gen_result = _call_under_deadline(generate, model, filled_prompt, timeout_s)
+        latency_s = round(time.monotonic() - t0, 2)
         if isinstance(gen_result, tuple):
             raw_text = gen_result[0]
         else:

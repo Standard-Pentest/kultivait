@@ -1,14 +1,11 @@
 import os
-import stat
 import subprocess
 from pathlib import Path
 import pytest
 
 from kultivait.credentials import (
     _get_keychain_key,
-    mask_key,
     resolve_provider_key,
-    write_credentials,
 )
 
 
@@ -52,35 +49,6 @@ def test_resolve_provider_key_none_when_unconfigured(monkeypatch, tmp_path):
 
     cred_file = tmp_path / "credentials.toml"
     assert resolve_provider_key("anthropic", credentials_path=cred_file) is None
-
-
-def test_write_credentials_and_permissions(tmp_path):
-    cred_file = tmp_path / "sub" / "credentials.toml"
-
-    write_credentials("anthropic", "sk-ant-test1", path=cred_file)
-    write_credentials("openai", "sk-oai-test2", path=cred_file)
-
-    assert cred_file.exists()
-    # Check permissions 0600
-    file_mode = stat.S_IMODE(cred_file.stat().st_mode)
-    assert file_mode == 0o600
-
-    content = cred_file.read_text()
-    assert "[anthropic]" in content
-    assert 'api_key = "sk-ant-test1"' in content
-    assert "[openai]" in content
-    assert 'api_key = "sk-oai-test2"' in content
-
-    assert resolve_provider_key("anthropic", credentials_path=cred_file) == "sk-ant-test1"
-    assert resolve_provider_key("openai", credentials_path=cred_file) == "sk-oai-test2"
-
-
-def test_mask_key():
-    assert mask_key(None) == ""
-    assert mask_key("") == ""
-    assert mask_key("1234567") == "****"
-    assert mask_key("12345678") == "****"
-    assert mask_key("sk-ant-api03-987654321") == "sk-a...4321"
 
 
 def test_keychain_query_error_handling(monkeypatch):

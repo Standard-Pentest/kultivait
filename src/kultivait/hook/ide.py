@@ -74,8 +74,20 @@ def patch_ide(
     Returns {"patched": bool, "keys_set": [...], "backup": str | None, "dry_run": bool}.
     """
     spec = IDE_REGISTRY[ide]
-    data = json.loads(settings_path.read_text())
-    original = json.dumps(data, indent=2)
+    try:
+        data = json.loads(settings_path.read_text())
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        # VS Code, Cursor and Windsurf all take comments and trailing commas
+        # here; a rewrite would cost the user every one of them
+        return {
+            "patched": False,
+            "keys_set": [],
+            "backup": None,
+            "dry_run": dry_run,
+            "note": f"unreadable {settings_path} — leaving untouched; fix its JSON and re-run",
+        }
 
     keys_set = []
     for dotted_key, template in spec["keys"].items():
@@ -97,8 +109,10 @@ def patch_ide(
     if dry_run:
         return {"patched": True, "keys_set": keys_set, "backup": str(backup_path), "dry_run": True}
 
-    # atomic write: backup first, then write
-    if settings_path.exists():
+    # written whole or not at all: backup first, then write
+    # the first backup is the user's own file from before kultivait touched
+    # it; a re-patch keeps it, so --restore still has an original to bring back
+    if settings_path.exists() and not backup_path.exists():
         shutil.copy2(settings_path, backup_path)
     tmp = settings_path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n")

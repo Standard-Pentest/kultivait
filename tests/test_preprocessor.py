@@ -218,6 +218,31 @@ def test_run_exceeds_timeout_s():
     assert res.rewrite == "Exceed budget"
 
 
+def test_run_stops_waiting_at_the_deadline():
+    """timeout_s is a deadline, not a label. run() waited for generate to
+    finish and only then called the result late, so a hung local model held
+    a contested request for as long as the HTTP client's own timeout."""
+    import threading
+    import time
+
+    let_it_finish = threading.Event()
+
+    def never_answers(model: str, prompt: str):
+        let_it_finish.wait(3)
+        return "{}", 0.0
+
+    messages = [{"role": "user", "content": "Slow request"}]
+    started = time.monotonic()
+    res = run(messages, generate=never_answers, timeout_s=0.05)
+    waited = time.monotonic() - started
+    let_it_finish.set()
+
+    assert res.mark == MARK_TIMEOUT
+    assert res.derived_verdict is None
+    assert res.rewrite == "Slow request"
+    assert waited < 1.0  # the deadline, not the model
+
+
 def test_constants_and_marks():
     assert MARK_OK == "ok"
     assert MARK_TIMEOUT == "preprocess_timeout"

@@ -2,7 +2,6 @@
 and auto-policy resolution for contested routing verdicts.
 """
 
-import asyncio
 import json
 import threading
 import time
@@ -213,7 +212,6 @@ class TollboothQueue:
         self._last_surface: str = ""
         self._pending: dict[str, TollTicket] = {}
         self._sync_events: dict[str, threading.Event] = {}
-        self._async_events: dict[str, asyncio.Event] = {}
         self._results: dict[str, str] = {}
         self._effort_overrides: dict[str, str | None] = {}
         self._sticky_cache: dict[str, tuple[str, str | None, float]] = {}  # fingerprint -> (choice, effort_override, ts)
@@ -339,69 +337,6 @@ class TollboothQueue:
 
         return choice, mark, effort_override
 
-    async def hold_ticket_async(self, ticket: TollTicket) -> tuple[str, str, str | None]:
-        """Async hold: awaits up to ticket.timeout_s on presence, returns (choice, mark, effort_override)."""
-        if not self.enabled:
-            return ticket.default_auto_choice, "skipped", None
-
-        if ticket.fingerprint in self._sticky_cache:
-            choice, effort_override, cached_ts = self._sticky_cache[ticket.fingerprint]
-            if time.time() - cached_ts <= self.sticky_ttl_s:
-                return choice, "sticky", effort_override
-            else:
-                del self._sticky_cache[ticket.fingerprint]
-
-        if not self.has_presence():
-            self._archive_missed_menu(ticket, choice=ticket.default_auto_choice, reason="no_presence")
-            return ticket.default_auto_choice, "expired", None
-
-        async_event = asyncio.Event()
-        sync_event = threading.Event()
-        self._pending[ticket.ticket_id] = ticket
-        self._async_events[ticket.ticket_id] = async_event
-        self._sync_events[ticket.ticket_id] = sync_event
-        self._write_queue_file()
-
-        deadline = time.time() + ticket.timeout_s
-        mark = "expired"
-        choice = ticket.default_auto_choice
-        effort_override = None
-
-        try:
-            while time.time() < deadline:
-                if async_event.is_set():
-                    choice = self._results.get(ticket.ticket_id, ticket.default_auto_choice)
-                    effort_override = self._effort_overrides.get(ticket.ticket_id)
-                    mark = "answered"
-                    break
-                if self._check_and_consume_answer_file(ticket.ticket_id):
-                    choice = self._results.get(ticket.ticket_id, ticket.default_auto_choice)
-                    effort_override = self._effort_overrides.get(ticket.ticket_id)
-                    mark = "answered"
-                    break
-                remaining = max(0.0, deadline - time.time())
-                slice_wait = min(0.1, remaining)
-                try:
-                    await asyncio.wait_for(async_event.wait(), timeout=slice_wait)
-                    choice = self._results.get(ticket.ticket_id, ticket.default_auto_choice)
-                    effort_override = self._effort_overrides.get(ticket.ticket_id)
-                    mark = "answered"
-                    break
-                except asyncio.TimeoutError:
-                    pass
-
-            if mark == "expired":
-                self._archive_missed_menu(ticket, choice=choice, reason="timeout")
-        finally:
-            self._pending.pop(ticket.ticket_id, None)
-            self._async_events.pop(ticket.ticket_id, None)
-            self._sync_events.pop(ticket.ticket_id, None)
-            self._results.pop(ticket.ticket_id, None)
-            self._effort_overrides.pop(ticket.ticket_id, None)
-            self._write_queue_file()
-
-        return choice, mark, effort_override
-
     def answer_ticket(
         self,
         ticket_id: str,
@@ -421,8 +356,6 @@ class TollboothQueue:
                 self._sticky_cache[ticket.fingerprint] = (norm_choice, effort_canonical, time.time())
                 if ticket_id in self._sync_events:
                     self._sync_events[ticket_id].set()
-                if ticket_id in self._async_events:
-                    self._async_events[ticket_id].set()
                 return True
 
             cf = {

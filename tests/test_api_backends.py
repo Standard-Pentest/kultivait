@@ -298,6 +298,7 @@ def test_openai_complete_and_stream_with_tools():
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     backend = OpenAIBackend(
+        model="gpt-5.6-sol",  # a reasoning model: reasoning_effort is one of its fields
         api_key="sk-oai-test",
         client=client,
         price_in=2.5,
@@ -335,6 +336,23 @@ def test_openai_complete_and_stream_with_tools():
     assert "".join(text_deltas) == "2+2 equals 4."
     assert comp2.text == "2+2 equals 4."
     assert captured_requests[1]["reasoning_effort"] == "medium"
+
+
+def test_a_clients_max_tokens_sets_the_wire_limit_on_both_paths():
+    """The relay hands the client's limit to every backend; the OpenAI dialect
+    spells it max_completion_tokens (ADR 0008's token table)."""
+    captured = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, content=_openai_text_stream("ok."),
+                              headers={"content-type": "text/event-stream"})
+
+    backend = OpenAIBackend(api_key="sk-oai-test",
+                            client=httpx.Client(transport=httpx.MockTransport(handler)))
+    backend.complete([{"role": "user", "content": "hi"}], max_tokens=321)
+    list(backend.stream([{"role": "user", "content": "hi"}], max_tokens=654))
+    assert [req["max_completion_tokens"] for req in captured] == [321, 654]
 
 
 # ----------------------------------------------------------------------

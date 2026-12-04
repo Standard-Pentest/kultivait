@@ -87,7 +87,16 @@ def get_config() -> Config:
     if CONFIG_PATH.exists():
         config = load_config(CONFIG_PATH)
     else:
-        models, sizes = _survey_ollama()
+        # no config yet: detect from whatever is serving. Nothing serving is
+        # a machine that has not been set up, not a dead proxy
+        try:
+            models, sizes = _survey_ollama()
+        except httpx.HTTPError:
+            sys.exit(
+                f"kultivait has no config at {CONFIG_PATH}, and nothing is serving at "
+                f"{OLLAMA_URL} to detect a runtime from.\n"
+                "Run 'kultivait init' first — it works with or without a runtime."
+            )
         config = detect(models, _available_clis(), sizes=sizes)
     # env overrides win, always
     distill = os.environ.get("KULTIVAIT_DISTILL_MODEL")
@@ -532,15 +541,14 @@ def cmd_choose(
             break
 
 
-def cmd_serve(args: argparse.Namespace) -> None:
-    import uvicorn
-
+def build_serve_app():
+    """The app `kultivait serve` runs — and the one `kultivait dashboard`
+    starts when nothing is serving. One builder, so the two cannot drift."""
     from kultivait.distill.shadow import DistillSeat
     from kultivait.server import _default_preprocess_generate_for, create_app
     from kultivait.tollbooth import TollboothQueue
 
     config = get_config()
-    print("cultivating centroids from seed prompts...", file=sys.stderr)
     escalations = EscalationStore(ESCALATIONS_DIR)
     ledger = Ledger(LEDGER_PATH)
     tollbooth = TollboothQueue(
@@ -552,15 +560,13 @@ def cmd_serve(args: argparse.Namespace) -> None:
         escalations=escalations,
         ledger=ledger,
     )
-    if _stdin_is_tty():
-        tollbooth.register_presence("tty")
-        _start_tty_watcher(tollbooth)
 
     try:
         preprocess_generate = _default_preprocess_generate_for(
             chat_base_url=config.chat_base_url,
             model=config.distill_model,
             num_ctx=config.num_ctx,
+            timeout_s=config.preprocess_timeout_s,
         )
     except TypeError:
         preprocess_generate = _default_preprocess_generate_for()
@@ -580,6 +586,17 @@ def cmd_serve(args: argparse.Namespace) -> None:
         distill_seat=DistillSeat.from_config(config),
         length_rule_max_tokens=config.length_rule_max_tokens,
     )
+    return app, tollbooth, config
+
+
+def cmd_serve(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    print("cultivating centroids from seed prompts...", file=sys.stderr)
+    app, tollbooth, config = build_serve_app()
+    if _stdin_is_tty():
+        tollbooth.register_presence("tty")
+        _start_tty_watcher(tollbooth)
     port = args.port or config.port
     print(f"kultivait listening on http://localhost:{port}", file=sys.stderr)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
@@ -1270,7 +1287,9 @@ def cmd_hook_ide(args: argparse.Namespace) -> None:
             continue
 
         result = patch_ide(ide, path, base, dry_run=args.dry_run)
-        if result["dry_run"]:
+        if result.get("note"):
+            print(f"  {ide}: {result['note']}")
+        elif result["dry_run"]:
             print(f"  {ide} [dry-run] would set: {', '.join(result['keys_set'])}")
         elif result["patched"]:
             print(f"  {ide}: patched {', '.join(result['keys_set'])} (backup: {result['backup']})")
@@ -1598,9 +1617,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     if getattr(args, "routing", False):
         from kultivait import routing_eval
 
-        dataset_path = Path(args.dataset) if getattr(args, "dataset", None) else (
-            Path(__file__).resolve().parent.parent.parent / "evals" / "routing_v1.jsonl"
-        )
+        dataset_path = Path(args.dataset) if getattr(args, "dataset", None) else routing_eval.DATASET_DEFAULT_PATH
         dataset = routing_eval.load_dataset(dataset_path)
         config = get_config()
         router = build_router(config)

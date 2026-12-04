@@ -782,6 +782,9 @@ class AnthropicBackend:
             cost_usd=cost_usd,
             local=False,
             tool_calls=tool_calls,
+            cache_read_tokens=cache_read,
+            cache_write_tokens=cache_create,
+            cache_ttl=self.cache_ttl if (cache_read or cache_create) else "",
         )
 
 
@@ -917,12 +920,10 @@ class OpenAIBackend:
         }
         if o_tools:
             body["tools"] = o_tools
-        # cache policy: anthropic-form canonical; OpenRouter translates upstream
-        apply_cache_policy(body,
-                           prefix_tokens=estimate_prefix_tokens(o_tools, system_for_cache(o_msgs)),
-                           session_id=fingerprint,
-                           cache_ttl=self.cache_ttl)
-        if prov_eff:
+        # no cache policy here: OpenAI caches prompts on its own, and neither
+        # Anthropic-form cache_control nor OpenRouter's session_id is one of
+        # its fields (ADR 0018: those ride to OpenRouter, and only OpenRouter)
+        if prov_eff and model_supports_reasoning(model_override or self.model):
             body["reasoning_effort"] = prov_eff
 
         headers = {
@@ -997,12 +998,10 @@ class OpenAIBackend:
         }
         if o_tools:
             body["tools"] = o_tools
-        # cache policy: anthropic-form canonical; OpenRouter translates upstream
-        apply_cache_policy(body,
-                           prefix_tokens=estimate_prefix_tokens(o_tools, system_for_cache(o_msgs)),
-                           session_id=fingerprint,
-                           cache_ttl=self.cache_ttl)
-        if prov_eff:
+        # no cache policy here: OpenAI caches prompts on its own, and neither
+        # Anthropic-form cache_control nor OpenRouter's session_id is one of
+        # its fields (ADR 0018: those ride to OpenRouter, and only OpenRouter)
+        if prov_eff and model_supports_reasoning(model_override or self.model):
             body["reasoning_effort"] = prov_eff
 
         headers = {
@@ -1044,6 +1043,9 @@ class OpenAIBackend:
             cost_usd=cost_usd,
             local=False,
             tool_calls=tool_calls,
+            cache_read_tokens=cached_toks,
+            cache_write_tokens=cache_write_toks,
+            cache_ttl=self.cache_ttl if (cached_toks or cache_write_toks) else "",
         )
 
 
@@ -1313,6 +1315,8 @@ class OpenRouterBackend:
         or_write = int(pt_details.get("cache_write_tokens", 0))
         or_a_read = int(usage.get("cache_read_input_tokens", 0))
         or_a_write = int(usage.get("cache_creation_input_tokens", 0))
+        or_reads = max(or_cached, or_a_read)
+        or_writes = max(or_write, or_a_write)
         if "cost" in usage and usage["cost"] is not None:
             cost_usd = float(usage["cost"])  # provider ground truth (ADR 0005)
         else:
@@ -1336,4 +1340,7 @@ class OpenRouterBackend:
             cost_usd=cost_usd,
             local=False,
             tool_calls=tool_calls,
+            cache_read_tokens=or_reads,
+            cache_write_tokens=or_writes,
+            cache_ttl=self.cache_ttl if (or_reads or or_writes) else "",
         )

@@ -7,6 +7,7 @@ import pytest
 
 from kultivait.api_backends import (
     AnthropicBackend,
+    OpenAIBackend,
     OpenRouterBackend,
     apply_cache_policy,
     estimate_prefix_tokens,
@@ -166,3 +167,38 @@ def test_1h_ttl_rides_the_canonical_markers():
     assert body["tools"][-1]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
     sys_msg = body["messages"][0]
     assert sys_msg["content"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+
+
+# ---------------------------------------------------------------- direct OpenAI
+
+
+def test_openai_direct_sends_only_openai_fields():
+    """ADR 0018 forwards the fingerprint as session_id on OpenRouter
+    dispatches, and Anthropic-form cache_control reaches other providers only
+    through OpenRouter's translator. The OpenAI backend sent both along —
+    neither is one of OpenAI's fields."""
+    state = []
+    be = OpenAIBackend(model="gpt-5.6-sol", api_key="k",
+                       client=httpx.Client(transport=httpx.MockTransport(_capture_stream(state))))
+    be.complete([{"role": "system", "content": BIG_SYSTEM},
+                 {"role": "user", "content": "q"}],
+                tools=BIG_TOOLS, fingerprint="fpOAI")
+    body = state[0]
+    assert "session_id" not in body
+    assert "cache_control" not in json.dumps(body)
+    # the system prompt rides as plain text, the way OpenAI takes it
+    assert body["messages"][0] == {"role": "system", "content": BIG_SYSTEM}
+
+
+def test_openai_reasoning_effort_goes_only_to_reasoning_models():
+    """ADR 0008 has each backend project effort onto its own wire fields. The
+    OpenRouter backend asks the model table first; the OpenAI backend sent
+    reasoning_effort to every model, its own default gpt-4o among them."""
+    state = []
+    for model in ("gpt-4o", "gpt-5.6-sol"):
+        be = OpenAIBackend(model=model, api_key="k",
+                           client=httpx.Client(transport=httpx.MockTransport(_capture_stream(state))))
+        be.complete([{"role": "user", "content": "q"}], canonical_effort="deep")
+        list(be.stream([{"role": "user", "content": "q"}], canonical_effort="deep"))
+    assert "reasoning_effort" not in state[0] and "reasoning_effort" not in state[1]
+    assert state[2]["reasoning_effort"] == "xhigh" and state[3]["reasoning_effort"] == "xhigh"

@@ -61,6 +61,31 @@ def _estimate_payload_tokens(messages: list[dict], tools: "list[dict] | None") -
     return n // 4
 
 
+def _client_max_tokens(value) -> "int | None":
+    """A token limit a backend can act on. Both endpoints take one — the
+    Claude-style endpoint requires it — and only a positive integer is one."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+class RequestRefused(Exception):
+    """A request the current setup cannot serve as it stands. The message
+    says why, and the way forward."""
+
+
+def _why_no_frontier(withheld_from: "tuple[str, str] | None", repo_hash: str) -> str:
+    """The sentence of a refusal that says why the cloud was not an option."""
+    if withheld_from is None:
+        return "No frontier tier is configured to take it: shorten the request, or give the local model a larger window (num_ctx)."
+    frontier, decision = withheld_from
+    if decision == "ask_local":
+        return f"Sending it to {frontier} needs your approval first: run 'kultivait egress allow --answer', then retry."
+    if decision == "blocked_policy":
+        return (f"Cloud egress is blocked for this repository, so {frontier} is out of reach: "
+                f"'kultivait egress allow --repo {repo_hash}' lifts that.")
+    return (f"It carries what looks like a secret, so {frontier} is out of reach: "
+            "remove the secret, or shorten the request.")
+
+
 def _normalize(messages: list[dict]) -> list[dict]:
     """Flatten content blocks/parts to plain strings: backends (ollama, CLIs)
     understand neither Anthropic blocks nor OpenAI content parts.
@@ -112,6 +137,7 @@ def _default_preprocess_generate_for(
     chat_base_url: str = "http://localhost:11434",
     model: str | None = None,
     num_ctx: int = 32768,
+    timeout_s: float = 600.0,
 ):
     import re
 
@@ -135,7 +161,11 @@ def _default_preprocess_generate_for(
         }
         if actual_model.startswith("qwen3"):
             payload["think"] = False
-        r = httpx.post(f"{chat_base_url}/api/chat", json=payload, timeout=600)
+        # the call gives up on its own at the deadline: run_preprocessor has
+        # stopped waiting by then, and a worker left blocked would outlive
+        # the request by the rest of a ten-minute timeout
+        r = httpx.post(f"{chat_base_url}/api/chat", json=payload,
+                       timeout=httpx.Timeout(timeout_s, connect=5.0))
         r.raise_for_status()
         text = r.json()["message"]["content"]
         clean_text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
@@ -143,6 +173,14 @@ def _default_preprocess_generate_for(
         return clean_text, time.monotonic() - t0
 
     return generate
+
+
+def create_app_factory() -> FastAPI:
+    """What `kultivait dashboard` starts when nothing is serving: the same
+    app `kultivait serve` builds, from the same config."""
+    from kultivait.cli import build_serve_app
+
+    return build_serve_app()[0]
 
 
 def create_app(
@@ -162,7 +200,7 @@ def create_app(
     length_rule_max_tokens: int = 8192,
 ) -> FastAPI:
     if preprocess_generate is None:
-        preprocess_generate = _default_preprocess_generate_for()
+        preprocess_generate = _default_preprocess_generate_for(timeout_s=preprocess_timeout_s)
     if distill_seat is None:
         distill_seat = DistillSeat("qwen3.5:4b", "", "off")
 
@@ -315,7 +353,8 @@ def create_app(
         fingerprint: str,
     ) -> dict:
         has_tools = bool(tools)
-        over_cap = _estimate_payload_tokens(messages, tools) > length_rule_max_tokens
+        payload_tokens = _estimate_payload_tokens(messages, tools)
+        over_cap = payload_tokens > length_rule_max_tokens
         is_contested = decision.escalated or decision.margin < router._margin
         target_fits_dict = None
         route_choice = None
@@ -526,6 +565,7 @@ def create_app(
         # posture); repo posture (block|ask|allow) gates every prospective
         # frontier dispatch; ask degrades locally and records a pending ask
         cloud_egress_decision = "local_only"
+        withheld_from = None  # (frontier, decision) when one was in reach and stayed out
         if backends.get(tier) and not backends[tier].local:
             _scan_text = " ".join(
                 _text_of(m.get("content")) for m in messages
@@ -537,12 +577,31 @@ def create_app(
                 repo_hash=_repo_hash,
             )
             if cloud_egress_decision != "allowed":
+                withheld_from = (tier, cloud_egress_decision)
                 tier = _served
                 fallback_reason = {
                     "blocked_secret": "secret_no_egress",
                     "blocked_policy": "egress_blocked",
                     "ask_local": "egress_ask",
                 }[cloud_egress_decision]
+
+        # ADR 0024 lets a prompt serve local when no frontier can take it,
+        # and ADR 0025 degrades a withheld one locally — both only while
+        # local can hold it. Past its context window ollama clips the prompt,
+        # keeping the tail and dropping the system prompt: that request is
+        # refused with its reason, not answered without its instructions
+        serving = backends.get(tier)
+        local_ctx = getattr(serving, "num_ctx", None) if serving and serving.local else None
+        if local_ctx and payload_tokens > local_ctx:
+            needed = withheld_from[0] if withheld_from else "frontier:any"
+            escalation_id = escalations.save(messages, requested_tier=needed)
+            raise RequestRefused(
+                f"[kultivait] This request is about {payload_tokens} tokens and the local model "
+                f"{tier} holds {local_ctx}. Sending it there would clip its beginning — the "
+                f"system prompt included — so it was not sent. "
+                f"{_why_no_frontier(withheld_from, _repo_hash)} "
+                f"The conversation is archived as {escalation_id} — 'kultivait escalations' lists it."
+            )
 
         # length-forced dispatches archive nothing: nothing cloud-worthy was
         # served local — it went frontier (the #215 pin)
@@ -649,6 +708,7 @@ def create_app(
                 tools=tools,
                 effort_flags=route_info["effort_flags"],
                 model_override=route_info["model_override"],
+                max_tokens=route_info.get("max_tokens"),
                 fingerprint=route_info.get("fingerprint"),
             )
 
@@ -667,6 +727,7 @@ def create_app(
                     tools=tools,
                     effort_flags=route_info["effort_flags"],
                     model_override=route_info["model_override"],
+                    max_tokens=route_info.get("max_tokens"),
                     fingerprint=route_info.get("fingerprint"),
                 )
                 if candidate != tier:
@@ -706,6 +767,7 @@ def create_app(
                 tools=tools,
                 effort_flags=route_info["effort_flags"],
                 model_override=route_info["model_override"],
+                max_tokens=route_info.get("max_tokens"),
             )
             # prime: stream() is a generator, so its connection + status
             # check only execute at the first next()
@@ -726,6 +788,7 @@ def create_app(
                     tools=tools,
                     effort_flags=route_info["effort_flags"],
                     model_override=route_info["model_override"],
+                    max_tokens=route_info.get("max_tokens"),
                 )
                 # prime inside the try: stream() is a generator, so its
                 # connection + status check — the provider errors fallback
@@ -746,7 +809,15 @@ def create_app(
         decision = _classify_or_degrade(messages)
         fingerprint = _conversation_fingerprint(messages)
 
-        route = _resolve_route(messages, tools, decision, fingerprint)
+        try:
+            route = _resolve_route(messages, tools, decision, fingerprint)
+        except RequestRefused as refused:
+            return JSONResponse(
+                status_code=400,
+                content={"error": {"message": str(refused), "type": "invalid_request_error",
+                                   "code": "context_length_exceeded"}},
+            )
+        route["max_tokens"] = _client_max_tokens(body.get("max_completion_tokens") or body.get("max_tokens"))
         tier = route["tier"]
         fallback_reason = route["fallback_reason"]
         meta = route["meta"]
@@ -846,7 +917,15 @@ def create_app(
         decision = _classify_or_degrade(messages)
         fingerprint = _conversation_fingerprint(messages)
 
-        route = _resolve_route(messages, tools, decision, fingerprint)
+        try:
+            route = _resolve_route(messages, tools, decision, fingerprint)
+        except RequestRefused as refused:
+            return JSONResponse(
+                status_code=400,
+                content={"type": "error",
+                         "error": {"type": "invalid_request_error", "message": str(refused)}},
+            )
+        route["max_tokens"] = _client_max_tokens(body.get("max_tokens"))
         tier = route["tier"]
         meta = route["meta"]
         msg_id = f"kult-{uuid.uuid4().hex[:12]}"

@@ -8,7 +8,6 @@ import pytest
 
 from kultivait.distill.trainer import (
     BASES,
-    BudgetAborted,
     RUNGS,
     TrainReport,
     choose_rung,
@@ -122,13 +121,14 @@ def test_budget_breach_escalates_one_rung(corpus):
 
 
 def test_memory_breach_escalates_and_abort_never_swaps(corpus):
-    # peak RSS over cap on every rung -> BudgetAborted after the final rung
+    # peak RSS over cap on every rung -> every rung climbed, then an aborted
+    # report; the base is never swapped for a smaller one
     runner = FakeRunner()
     report = train("qwen3.5:4b", corpus, iters=3, runner=runner,
                    adapter_path=corpus.parent / "a", sampler=lambda gb: gb + 20.0)
     assert report.status == "aborted"
-    with pytest.raises(BudgetAborted):
-        raise report.abort_error
+    assert report.base == "qwen3.5:4b"
+    assert "peak RSS" in report.error and "never swap" in report.error
 
 
 def test_abort_after_all_rungs(corpus):
@@ -137,7 +137,7 @@ def test_abort_after_all_rungs(corpus):
                    adapter_path=corpus.parent / "a", sampler=lambda gb: 2.0)
     assert report.status == "aborted"
     assert len(runner.calls) == len(RUNGS)  # every rung tried, then abort
-    assert "wired_limit_mb" in str(report.abort_error)  # last-resort instructions
+    assert "wired_limit_mb" in report.error  # last-resort instructions
 
 
 def test_infra_error_aborts_immediately_without_ladder_walk(corpus):

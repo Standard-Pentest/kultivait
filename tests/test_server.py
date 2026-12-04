@@ -29,6 +29,7 @@ class FakeBackend:
         self.tools_seen = []
         self.effort_flags_seen = []
         self.model_overrides_seen = []
+        self.max_tokens_seen = []
 
     def _completion(self):
         return Completion(
@@ -46,12 +47,14 @@ class FakeBackend:
         tools=None,
         effort_flags=None,
         model_override=None,
+        max_tokens=None,
         **kwargs,
     ):
         self.calls.append(messages)
         self.tools_seen.append(tools)
         self.effort_flags_seen.append(effort_flags)
         self.model_overrides_seen.append(model_override)
+        self.max_tokens_seen.append(max_tokens)
         return self._completion()
 
     def stream(
@@ -60,12 +63,14 @@ class FakeBackend:
         tools=None,
         effort_flags=None,
         model_override=None,
+        max_tokens=None,
         **kwargs,
     ):
         self.calls.append(messages)
         self.tools_seen.append(tools)
         self.effort_flags_seen.append(effort_flags)
         self.model_overrides_seen.append(model_override)
+        self.max_tokens_seen.append(max_tokens)
         if not self.tool_calls:
             yield "answered by "
             yield self.name
@@ -223,6 +228,65 @@ def test_anthropic_tool_history_survives_normalization(tmp_path):
     assert sent[1]["tool_calls"][0]["function"] == {"name": "read", "arguments": '{"path": "a.py"}'}
     assert sent[2] == {"role": "tool", "tool_call_id": "toolu_01", "content": "print('hi')"}
     assert sent[3] == {"role": "user", "content": "now rename the var"}
+
+
+def test_a_clients_token_limit_reaches_the_backend(tmp_path):
+    """Both endpoints take a token limit — the Claude-style one requires it —
+    and the relay dropped it, so every backend answered to its own default.
+    OpenAI's newer name wins when a client sends both."""
+    client, backends = make_client(tmp_path, embed=lambda text: np.array([0.9, 0.1]))
+    ask = [{"role": "user", "content": "hello"}]
+    client.post("/v1/chat/completions", json={"model": "auto", "max_tokens": 123, "messages": ask})
+    client.post("/v1/chat/completions", json={"model": "auto", "max_completion_tokens": 456, "messages": ask})
+    client.post("/v1/chat/completions",
+                json={"model": "auto", "max_tokens": 1, "max_completion_tokens": 789, "messages": ask})
+    client.post("/v1/chat/completions",
+                json={"model": "auto", "max_tokens": 321, "stream": True, "messages": ask})
+    client.post("/v1/messages", json={"model": "auto", "max_tokens": 654, "messages": ask})
+    # nothing a backend can act on is no limit at all, not an error
+    for junk in ("lots", 0, -5, None):
+        client.post("/v1/messages", json={"model": "auto", "max_tokens": junk, "messages": ask})
+    assert backends["llama3.1:8b"].max_tokens_seen == [123, 456, 789, 321, 654, None, None, None, None]
+
+
+def test_the_preprocessors_own_call_gives_up_at_the_configured_deadline(monkeypatch):
+    """preprocess_timeout_s bounds how long a contested request waits on the
+    preprocessor. The HTTP call behind it ran on a ten-minute timeout of its
+    own, so every request that gave up left a worker waiting out the rest."""
+    import httpx
+
+    from kultivait.server import _default_preprocess_generate_for
+
+    seen = {}
+
+    def post(url, json=None, timeout=None):
+        seen["timeout"] = timeout
+        return httpx.Response(200, json={"message": {"content": "{}"}}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", post)
+    _default_preprocess_generate_for(timeout_s=12.5)("any-model", "a prompt")
+    assert seen["timeout"].read == 12.5
+
+
+def test_a_prompt_local_cannot_hold_is_refused_not_clipped(tmp_path):
+    """ollama clips a prompt past the context window — keeping the tail and
+    dropping its head, the system prompt included. A local-only setup
+    answered anyway, from a prompt that had lost its instructions. It now
+    refuses, says what would fix it, and still serves what fits."""
+    local = FakeBackend("llama3.1:8b", local=True)
+    local.num_ctx = 1000
+    client = _bare_client(tmp_path, {"llama3.1:8b": local})
+    resp = client.post("/v1/chat/completions",
+                       json={"model": "auto", "stream": True, "messages": [{"role": "user", "content": "x" * 4800}]})
+    assert resp.status_code == 400
+    assert resp.headers["content-type"].startswith("application/json")
+    message = resp.json()["error"]["message"]
+    assert "llama3.1:8b" in message and "1000" in message and "num_ctx" in message
+    assert local.calls == []  # nothing was sent to be clipped
+
+    short = client.post("/v1/chat/completions",
+                        json={"model": "auto", "stream": True, "messages": [{"role": "user", "content": "hello"}]})
+    assert "answered by llama3.1:8b" in _sse_content(short)
 
 
 TOOLS = [{"type": "function", "function": {"name": "read", "parameters": {}}}]
@@ -621,6 +685,37 @@ def test_contested_preprocessor_timeout_falls_back_to_router(tmp_path):
     assert resp.json()["model"] == "claude"
     # Fallback uses original message
     assert backends["claude"].calls[0] == [{"role": "user", "content": "timeout prompt"}]
+
+
+def test_contested_preprocessor_hang_falls_back_within_the_deadline(tmp_path):
+    """The timeout above is one the preprocessor raises itself. A real one
+    just hangs: the request must still move on at preprocess_timeout_s, on
+    the router's verdict, instead of waiting the hang out."""
+    release = threading.Event()
+
+    def hangs(model: str, prompt: str):
+        release.wait(3)
+        return "{}", 0.0
+
+    client, _ = make_client(
+        tmp_path,
+        embed=lambda text: np.array([0.71, 0.70]),
+        preprocess_generate=hangs,
+        preprocess_timeout_s=0.2,
+    )
+    try:
+        started = time.monotonic()
+        resp = client.post(
+            "/v1/chat/completions",
+            json={"model": "auto", "messages": [{"role": "user", "content": "a hung preprocessor"}]},
+        )
+        waited = time.monotonic() - started
+    finally:
+        release.set()
+
+    assert resp.status_code == 200
+    assert resp.json()["kultivait"]["preprocess_mark"] == "preprocess_timeout"
+    assert waited < 1.5  # the deadline, not the hang
 
 
 def test_contested_preprocessor_parse_fail_falls_back_to_router(tmp_path):

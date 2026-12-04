@@ -91,50 +91,6 @@ def resolve_provider_key(
     return None
 
 
-def write_credentials(
-    provider: str,
-    key: str,
-    path: Path | None = None,
-) -> None:
-    """Write provider key to credentials.toml with 0600 permissions."""
-    cred_file = path or CREDENTIALS_PATH
-    cred_file.parent.mkdir(parents=True, exist_ok=True)
-
-    existing_data: dict = {}
-    if cred_file.exists():
-        try:
-            existing_data = tomllib.loads(cred_file.read_text())
-        except Exception:
-            existing_data = {}
-
-    existing_data[provider.lower()] = {"api_key": key}
-
-    lines = ["# kultivait credentials — permissions 0600"]
-    for prov, values in sorted(existing_data.items()):
-        lines.append(f"\n[{prov}]")
-        if isinstance(values, dict):
-            for k, v in sorted(values.items()):
-                lines.append(f'{k} = "{v}"')
-        elif isinstance(values, str):
-            lines.append(f'api_key = "{values}"')
-
-    content = "\n".join(lines) + "\n"
-    cred_file.write_text(content)
-    try:
-        os.chmod(cred_file, 0o600)
-    except OSError:
-        pass
-
-
-def mask_key(key: str | None) -> str:
-    """Safely mask key material for non-sensitive presentation."""
-    if not key:
-        return ""
-    if len(key) <= 8:
-        return "****"
-    return f"{key[:4]}...{key[-4:]}"
-
-
 def probe_provider(
     provider: str,
     key: str | None = None,

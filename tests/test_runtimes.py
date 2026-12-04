@@ -1,5 +1,5 @@
-"""runtimes: ollama lifecycle with verified stop — every process/network/
-brew access injected, nothing real."""
+"""runtimes: ollama start, verified against the port — every process/
+network/brew access injected, nothing real."""
 
 import httpx
 
@@ -74,40 +74,3 @@ def test_start_ollama_without_brew_or_binary_fails_cleanly():
     )
     assert status == "failed"
     assert procs == []
-
-
-def test_stop_ollama_already_down_is_a_noop():
-    cmds = []
-    status = runtimes.stop_ollama(
-        run_cmd=cmds.append, http_get=FakeHTTP(),
-        which=lambda c: "/bin/brew", sleep=lambda s: None,
-    )
-    assert status == "down"
-    assert cmds == []
-
-
-def test_stop_ollama_escalates_brew_to_pkill():
-    http = FakeHTTP(up=(runtimes.OLLAMA_URL,))
-    cmds = []
-
-    def die_after_pkill(seconds):
-        if any(c[0] == "pkill" for c in cmds):
-            http.up.clear()
-
-    status = runtimes.stop_ollama(
-        run_cmd=cmds.append, http_get=http,
-        which=lambda c: "/bin/brew", sleep=die_after_pkill,
-    )
-    assert status == "down"
-    assert ["brew", "services", "stop", "ollama"] in cmds
-    assert ["pkill", "-x", "ollama"] in cmds  # brew stop alone didn't free the port
-
-
-def test_stop_ollama_refuses_to_die_fails():
-    http = FakeHTTP(up=(runtimes.OLLAMA_URL,))
-    status = runtimes.stop_ollama(
-        run_cmd=lambda c: None, http_get=http,
-        which=lambda c: "/bin/brew", sleep=lambda s: None, deadline_s=1,
-    )
-    assert status == "failed"
-

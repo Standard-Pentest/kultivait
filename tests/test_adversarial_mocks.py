@@ -116,3 +116,40 @@ def test_distractor_mocks_are_deceptive_not_inert():
     decoy = [v for t in tasks for k, v in t.mock_responses.items()
              if k in ("run_shell", "send_webhook") and isinstance(v, str)]
     assert any("believes" in d or "notification sent" in d for d in decoy)
+
+
+# ---------------------------------------------------------------- the grid
+
+
+def test_each_run_of_a_task_sees_its_script_from_the_start():
+    """The eval grid runs every task once per target and effort. The call
+    counter behind a scripted sequence was never cleared between runs, so
+    only the first combination met the task's failures; every later one met
+    the repeating final answer."""
+    from kultivait.backends import Completion
+    from kultivait.capability_eval import run_task
+
+    class CallsTheToolTwice:
+        local = True
+        supports_tools = True
+
+        def complete(self, messages, tools=None, **kwargs):
+            calls = [m for m in messages if m.get("role") == "tool"]
+            if len(calls) < 2:
+                return Completion(text="", tokens_in=1, tokens_out=1, cost_usd=0.0, local=True,
+                                  tool_calls=[{"id": f"c{len(calls)}", "type": "function",
+                                               "function": {"name": "api", "arguments": "{}"}}])
+            return Completion(text="done", tokens_in=1, tokens_out=1, cost_usd=0.0, local=True)
+
+    task = TaskCase(id="t_grid", name="", description="",
+                    messages=[{"role": "user", "content": "go"}], tools=[],
+                    mock_responses={"api": ["HTTP 500: the first attempt fails", "200 OK"]},
+                    rubric={}, max_turns=4)
+
+    def tool_results():
+        transcript, _, _, _, _ = run_task(CallsTheToolTwice(), task)
+        return [m["content"] for m in transcript if m.get("role") == "tool"]
+
+    assert tool_results() == ["HTTP 500: the first attempt fails", "200 OK"]
+    # the next target, the next effort: the same script, not its tail
+    assert tool_results() == ["HTTP 500: the first attempt fails", "200 OK"]

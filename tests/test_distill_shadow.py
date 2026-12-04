@@ -199,7 +199,7 @@ def test_distill_seat_reads_config_and_resolves_per_call():
     seat = DistillSeat.from_config(cfg)
     assert seat.model == "kv-judge-llama32-3b-g0"
     assert seat.shadow_model == "kv-judge-x-g1"
-    assert seat.shadow_on() is True
+    assert seat.shadow_mode == "on"
     # per-call swap: updating the seat changes the next call's model
     seat.set_model("kv-judge-qwen35-4b-g2")
     assert seat.model == "kv-judge-qwen35-4b-g2"

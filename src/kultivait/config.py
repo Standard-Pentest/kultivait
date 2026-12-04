@@ -341,6 +341,10 @@ def load_config(path: Path) -> Config:
     runtime = data.get("runtime") or "ollama"
     distill_model = data.get("distill_model") or None
     seat_model = dd.get("model") or ""
+    toll_enabled = data.get("toll_enabled", True)
+    if not isinstance(toll_enabled, bool):
+        # a quoted "false" is truthy: read as written, it would leave the toll on
+        raise ValueError(f"toll_enabled must be true or false, got {toll_enabled!r}")
     return Config(
         tiers=tiers,
         embed_model=data.get("embed_model") or None,
@@ -350,6 +354,8 @@ def load_config(path: Path) -> Config:
         runtime=runtime,
         chat_base_url=data.get("chat_base_url") or OLLAMA_URL,
         preprocess_timeout_s=float(data.get("preprocess_timeout_s", 15.0)),
+        toll_timeout_s=float(data.get("toll_timeout_s", 60.0)),
+        toll_enabled=toll_enabled,
         length_rule_max_tokens=int(data.get("length_rule_max_tokens", 8192)),
         distill=DistillConfig(
             model=seat_model,

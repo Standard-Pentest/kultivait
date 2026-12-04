@@ -7,7 +7,6 @@ centroid-cutover guard reads, and the guard itself.
 """
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -63,8 +62,7 @@ def _run(dataset, tier_for):
 
 
 def test_bundled_dataset_loads_and_is_complete():
-    path = Path(__file__).resolve().parent.parent / "evals" / "routing_v1.jsonl"
-    rows = routing_eval.load_dataset(path)
+    rows = routing_eval.load_dataset(routing_eval.DATASET_DEFAULT_PATH)  # the one the CLI uses
     cats = {r["category"] for r in rows}
     assert cats == set(routing_eval.CATEGORIES)
     assert len(rows) >= 28
