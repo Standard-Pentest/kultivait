@@ -50,6 +50,7 @@ Locked decisions that define system boundaries, cost models, and routing contrac
 - [docs/adr/0025-design-partner-consent-and-egress-posture.md](adr/0025-design-partner-consent-and-egress-posture.md) — Pull-only exports, salted repo hashes, test-enforced secret refusal, and ask-once egress (for privacy and policy maintainers)
 - [docs/adr/0026-expansion-decision.md](adr/0026-expansion-decision.md) — Days 91–180 committed to the individual developer product on ollama *(amended by 0027; for roadmap planners)*
 - [docs/adr/0027-remove-llamacpp-runtime.md](adr/0027-remove-llamacpp-runtime.md) — llama.cpp removed; ollama is the only local runtime (for backend and setup maintainers)
+- [docs/adr/0028-axis7-install-counting.md](adr/0028-axis7-install-counting.md) — Cold installs counted without telemetry: a pinned 90-day window, an upper bound from the index, a lower bound from confirmations (for the Track 6 gate review)
 
 ---
 
@@ -71,7 +72,7 @@ Historical design blueprints and empirical findings documenting the implementati
 - [docs/superpowers/specs/2026-09-09-learned-centroids-design.md](superpowers/specs/2026-09-09-learned-centroids-design.md) — Design for offline centroid recalibration from routing history (trust-weighted blend, shadow, cutover) (for contributors)
 - [docs/superpowers/specs/2026-09-10-runtime-consent-design.md](superpowers/specs/2026-09-10-runtime-consent-design.md) — Design for the setup screen's "Choose your runtime" card, so ollama is never started without consent (for TUI developers)
 - [docs/superpowers/specs/2026-12-03-remove-llamacpp-runtime-design.md](superpowers/specs/2026-12-03-remove-llamacpp-runtime-design.md) — Design for the llama.cpp removal: what was deleted, collapsed, and guarded (for contributors)
-- [docs/superpowers/specs/2026-12-04-axis7-install-counting-design.md](superpowers/specs/2026-12-04-axis7-install-counting-design.md) — Design for counting cold installs without telemetry: an upper bound from index statistics, a lower bound from pull-only confirmations, and a verdict rule committed before the numbers are read *(proposed; for the Track 6 gate review)*
+- [docs/superpowers/specs/2026-12-04-axis7-install-counting-design.md](superpowers/specs/2026-12-04-axis7-install-counting-design.md) — Design for counting cold installs without telemetry: an upper bound from index statistics, a lower bound from pull-only confirmations, and a verdict rule committed before the numbers are read *(pinned by ADR 0028; for the Track 6 gate review)*
 
 ---
 

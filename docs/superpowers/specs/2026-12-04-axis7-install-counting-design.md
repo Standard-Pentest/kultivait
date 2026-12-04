@@ -6,8 +6,9 @@
 count one: ADR 0025 holds that no network transmit code path exists. This
 spec proposes a measurement protocol and a clock, for the operator to pin.
 
-**Status: proposed.** The two decisions at the end are the operator's; the
-recommendations are marked.
+**Status: pinned 2026-12-04.** The operator took both recommendations below
+the day this was written; ADR 0028 is the record of the clock and the
+estimator, and this document is the reasoning that led to it.
 
 ## Problem
 
@@ -139,7 +140,10 @@ After the pin: the script's window sums match a hand sum of this series; a
 row added to the exclusion table lowers U by its count; and the suite stays
 green.
 
-## Decisions for the operator
+## Decisions, taken 2026-12-04
+
+Both recommendations were put to the operator the day this was written and
+both were taken. ADR 0028 carries them.
 
 1. **The clock.** *Recommended: the acceptance reading, 2026-11-14 →
    2027-02-12.* The gate review falls on that window's 90th day exactly,
