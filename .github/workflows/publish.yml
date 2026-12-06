@@ -7,6 +7,10 @@ on:
 
 jobs:
   build:
+    # PyPI trusts only this repository's workflow. A tag pushed to a fork
+    # (HinchK/kultivait) would build, then fail at publish with nothing
+    # uploaded, so forks skip the run. publish needs build and skips with it.
+    if: github.repository == 'Standard-Pentest/kultivait'
     runs-on: ubuntu-latest
     permissions:
       contents: read
